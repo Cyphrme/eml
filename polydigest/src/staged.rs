@@ -140,10 +140,9 @@ pub(crate) async fn apply_ops<S: Storage>(
 /// from: [`commit`](crate::NaryMerkleLog::commit) it to that same log
 /// before any other mutation of it. Committing a `Staged` after the log
 /// has moved on (another commit, append, or algorithm change), or to a
-/// different log, is a contract breach. It is caught by a `debug_assert`
-/// in debug builds; it is not a runtime error, and release builds do not
-/// check it. Holding the log by `&mut` across stage and commit, as a
-/// single-writer caller does, makes the breach impossible to write.
+/// different log, is refused with [`LogError::StaleStaged`] in every build
+/// and writes nothing. Holding the log by `&mut` across stage and commit, as
+/// a single-writer caller does, makes the breach impossible to write.
 #[derive(Debug)]
 pub struct Staged<S: Storage> {
     pub(crate) base: Generation,

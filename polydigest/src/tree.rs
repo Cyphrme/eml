@@ -758,18 +758,18 @@ impl<S: Storage> NaryMerkleLog<S> {
     /// has returned. A failed write leaves the log exactly as it was. A
     /// `Staged` holding no ops writes nothing.
     ///
-    /// `staged` MUST have been staged from this log at its current
-    /// generation (see [`Staged`]'s contract); a stale `Staged` panics in
-    /// debug builds and is not checked in release builds.
+    /// `staged` must have been staged from this log at its current
+    /// generation (see [`Staged`]'s contract).
     ///
     /// # Errors
     ///
-    /// Returns a storage error if `apply` fails.
+    /// Returns [`LogError::StaleStaged`], writing nothing, if the log has moved
+    /// on from the generation `staged` was staged at (or `staged` came from
+    /// another log), and a storage error if `apply` fails.
     pub async fn commit(&mut self, staged: Staged<S>) -> Result<(), S::Error> {
-        debug_assert!(
-            staged.base == self.generation(),
-            "stale Staged: committed after the log moved on from the generation it was staged at"
-        );
+        if staged.base != self.generation() {
+            return Err(LogError::StaleStaged);
+        }
         if !staged.ops.is_empty() {
             apply_ops(&mut self.storage, &staged.ops)
                 .await
