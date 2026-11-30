@@ -18,7 +18,7 @@
 //! property-tested to equal [`spine::evaluate`] over the canonical subtree, so a
 //! drift in this shape is caught deterministically.
 
-use spine::{ARITY_RANGE, Hasher, SkeletonStep, fold_frontier, frontier_for_size, nary_mr};
+use spine::{Arity, Hasher, SkeletonStep, fold_frontier, frontier_for_size, nary_mr};
 
 /// One node of the materialized proof spine.
 ///
@@ -41,10 +41,11 @@ pub enum ShapeNode {
 /// only once it holds at least one cell.
 #[must_use]
 pub fn build(size: u64, k: u64) -> Option<ShapeNode> {
-    if !ARITY_RANGE.contains(&k) || size == 0 {
+    let arity = Arity::new(k)?;
+    if size == 0 {
         return None;
     }
-    let coords = frontier_for_size(size, k);
+    let coords = frontier_for_size(size, arity);
     if coords.is_empty() {
         return None;
     }
@@ -59,9 +60,7 @@ pub fn build(size: u64, k: u64) -> Option<ShapeNode> {
     // `fold_frontier` — the shared canonical grouping loop. A singleton frontier
     // promotes to the subtree directly; otherwise the final group becomes the root
     // inner node.
-    Some(fold_frontier(frontier, k as usize, |chunk| {
-        ShapeNode::Inner(chunk.to_vec())
-    }))
+    fold_frontier(frontier, arity, |chunk| ShapeNode::Inner(chunk.to_vec()))
 }
 
 /// A perfect k-ary subtree of the given `height`, rooted so its leftmost leaf is
@@ -147,14 +146,12 @@ fn descend_skeleton(node: &ShapeNode, index: u64, out: &mut Vec<SkeletonStep>) {
 /// member root equals the live [`crate::Cmt::root`] over the same peaks. An empty
 /// peak set is the empty-tree root.
 #[must_use]
-pub fn rebalanced_bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: u64) -> Vec<u8> {
-    if peaks.is_empty() {
-        return hasher.empty();
-    }
-    fold_frontier(peaks.to_vec(), k as usize, |chunk| {
+pub fn rebalanced_bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: Arity) -> Vec<u8> {
+    fold_frontier(peaks.to_vec(), k, |chunk| {
         let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
         nary_mr(hasher, &refs)
     })
+    .unwrap_or_else(|| hasher.empty())
 }
 
 #[cfg(test)]

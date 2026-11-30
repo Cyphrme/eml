@@ -206,7 +206,7 @@ mod tests {
     /// The append-only log's mountain bag — these tests exercise the
     /// binding-root fold over member roots, so any consistent `bag` works; the
     /// MMR bag stands in for a concrete topology.
-    fn bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: u64) -> Vec<u8> {
+    fn bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: spine::Arity) -> Vec<u8> {
         cml::mountain::bag_peaks(hasher, peaks, k)
     }
 

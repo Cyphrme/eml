@@ -14,9 +14,7 @@ use std::marker::PhantomData;
 
 use cml::engine::{self, AlgView};
 use cml::{LogKind, reduction_count};
-use spine::{
-    ARITY_RANGE, Hasher, Subtree, constant_time_eq, fold_frontier, frontier_for_size, nary_mr,
-};
+use spine::{Arity, Hasher, Subtree, constant_time_eq, fold_frontier, frontier_for_size, nary_mr};
 
 use crate::log_error::{LogError, LogResult as Result};
 use crate::root::{
@@ -50,6 +48,9 @@ impl Default for TreeConfig {
 pub struct NaryMerkleLog<S: Storage> {
     storage: S,
     config: TreeConfig,
+    /// `config.arity`, validated once at construction: the structural folds
+    /// take this type so an arity below 2 cannot reach them.
+    arity: Arity,
     algs: HashMap<u64, AlgView>,
     /// Closed algorithms registered in storage whose hasher was not supplied:
     /// no view, so they cannot resume, but their ids stay taken so
@@ -90,18 +91,17 @@ impl<S: Storage> NaryMerkleLog<S> {
         hasher: Box<dyn Hasher>,
         config: TreeConfig,
     ) -> Result<Self, S::Error> {
-        if !ARITY_RANGE.contains(&(config.arity)) {
-            return Err(LogError::CorruptedMetadata {
-                alg_id: 0,
-                reason: format!(
-                    "invalid arity: must be between 2 and 256, got {}",
-                    config.arity
-                ),
-            });
-        }
+        let arity = Arity::new(config.arity).ok_or_else(|| LogError::CorruptedMetadata {
+            alg_id: 0,
+            reason: format!(
+                "invalid arity: must be between 2 and 256, got {}",
+                config.arity
+            ),
+        })?;
         let mut log = Self {
             storage,
             config,
+            arity,
             algs: HashMap::new(),
             hasherless: HashMap::new(),
             count: 0,
@@ -184,13 +184,8 @@ impl<S: Storage> NaryMerkleLog<S> {
             return Err(LogError::ResumeTargetNotFresh(existing_count));
         }
 
-        let k = sealed.arity();
-        if !ARITY_RANGE.contains(&k) {
-            return Err(LogError::CorruptedMetadata {
-                alg_id: 0,
-                reason: format!("invalid arity in sealed frontier: {k}"),
-            });
-        }
+        let arity = sealed.typed_arity();
+        let k = arity.get();
         let config = TreeConfig { arity: k };
         let size = sealed.tree_size();
 
@@ -219,7 +214,7 @@ impl<S: Storage> NaryMerkleLog<S> {
             }));
 
         for (alg_id, peaks, frontier_size, closed) in seeded {
-            let coords = frontier_for_size(frontier_size, k);
+            let coords = frontier_for_size(frontier_size, arity);
             // A closed algorithm is optional: a caller that supplies no hasher
             // for it resumes a log without it, as resume always has, and a later
             // `resume_algorithm` of it reports `UnknownAlgorithm`. An algorithm
@@ -236,7 +231,7 @@ impl<S: Storage> NaryMerkleLog<S> {
                         .find(|(id, _)| id == alg_id)
                         .map(|(_, e)| e.clone())
                         .unwrap_or_default();
-                    let nodes = frontier_for_size(frontier_size, k)
+                    let nodes = frontier_for_size(frontier_size, arity)
                         .into_iter()
                         .zip(peaks.iter())
                         .filter(|&((left, height), _)| {
@@ -338,6 +333,7 @@ impl<S: Storage> NaryMerkleLog<S> {
         Ok(Self {
             storage,
             config,
+            arity,
             algs,
             hasherless,
             count: size,
@@ -367,15 +363,13 @@ impl<S: Storage> NaryMerkleLog<S> {
         hashers: Vec<(u64, Box<dyn Hasher>)>,
         config: TreeConfig,
     ) -> Result<Self, S::Error> {
-        if !ARITY_RANGE.contains(&(config.arity)) {
-            return Err(LogError::CorruptedMetadata {
-                alg_id: 0,
-                reason: format!(
-                    "invalid arity: must be between 2 and 256, got {}",
-                    config.arity
-                ),
-            });
-        }
+        let arity = Arity::new(config.arity).ok_or_else(|| LogError::CorruptedMetadata {
+            alg_id: 0,
+            reason: format!(
+                "invalid arity: must be between 2 and 256, got {}",
+                config.arity
+            ),
+        })?;
 
         let metas = storage
             .load_algorithm_metas()
@@ -431,7 +425,7 @@ impl<S: Storage> NaryMerkleLog<S> {
                 let close = epochs.last().map_or(0, |&(_, end)| end);
                 let reader = StorageReader(&storage);
                 let mut peaks = Vec::new();
-                for (left, height) in frontier_for_size(close, k) {
+                for (left, height) in frontier_for_size(close, arity) {
                     let stored = engine::NodeReader::get_node(&reader, alg_id, left, height)
                         .await
                         .map_err(LogError::Storage)?;
@@ -455,6 +449,7 @@ impl<S: Storage> NaryMerkleLog<S> {
         Ok(Self {
             storage,
             config,
+            arity,
             algs,
             hasherless,
             count: global_size,
@@ -642,7 +637,7 @@ impl<S: Storage> NaryMerkleLog<S> {
         new_epochs.push((current_size, u64::MAX));
 
         let k = self.config.arity;
-        let coords = frontier_for_size(current_size, k);
+        let coords = frontier_for_size(current_size, self.arity);
         let mut frontier = Vec::with_capacity(coords.len());
 
         let temp_view = {
@@ -744,7 +739,7 @@ impl<S: Storage> NaryMerkleLog<S> {
     pub fn stage(&self) -> Staged<S> {
         Staged {
             base: self.generation(),
-            arity: self.config.arity,
+            arity: self.arity,
             algs: self.algs.clone(),
             hasherless: self.hasherless.keys().copied().collect(),
             count: self.count,
@@ -844,7 +839,7 @@ impl<S: Storage> NaryMerkleLog<S> {
             .algs
             .get(&alg_id)
             .ok_or(LogError::UnknownAlgorithm(alg_id))?;
-        Ok(engine::compute_root(view, self.config.arity as usize))
+        Ok(engine::compute_root(view, self.arity))
     }
 
     /// Generate an inclusion proof for the item at `index` in a tree of size `tree_size`.
@@ -1236,7 +1231,7 @@ impl<S: Storage> NaryMerkleLog<S> {
 
                 if let Some(frontier) = frontiers.get_mut(&alg_id) {
                     frontier.push(digest);
-                    let merges = reduction_count(i, k as u64);
+                    let merges = reduction_count(i, self.arity);
                     for _ in 0..merges {
                         if frontier.len() < k {
                             return Ok(false);
@@ -1266,14 +1261,11 @@ impl<S: Storage> NaryMerkleLog<S> {
         for &id in &payload.active_algs {
             let view = self.algs.get(&id).ok_or(LogError::UnknownAlgorithm(id))?;
             let frontier = &frontiers[&id];
-            let raw_root = if frontier.is_empty() {
-                view.hasher.empty()
-            } else {
-                fold_frontier(frontier.clone(), k, |chunk| {
-                    let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
-                    nary_mr(view.hasher.as_ref(), &refs)
-                })
-            };
+            let raw_root = fold_frontier(frontier.clone(), self.arity, |chunk| {
+                let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
+                nary_mr(view.hasher.as_ref(), &refs)
+            })
+            .unwrap_or_else(|| view.hasher.empty());
             recomputed_roots.push((id, raw_root));
         }
 
@@ -1577,12 +1569,10 @@ impl<S: Storage> NaryMerkleLog<S> {
 
             let mut frontier = Vec::new();
             let mut frontier_coords = Vec::new();
-            let k = self.config.arity as usize;
-
             let alg_size_at_start = view.effective_size_at(start);
 
             if alg_size_at_start > 0 {
-                let coords = frontier_for_size(alg_size_at_start, k as u64);
+                let coords = frontier_for_size(alg_size_at_start, self.arity);
                 for &(left, height) in &coords {
                     let hash = self.peak_at(alg_id, left, height).await?;
                     frontier.push(hash);
@@ -1591,14 +1581,11 @@ impl<S: Storage> NaryMerkleLog<S> {
             }
 
             if start > 0 {
-                let folded = if frontier.is_empty() {
-                    view.hasher.empty()
-                } else {
-                    fold_frontier(frontier.clone(), k, |chunk| {
-                        let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
-                        nary_mr(view.hasher.as_ref(), &refs)
-                    })
-                };
+                let folded = fold_frontier(frontier.clone(), self.arity, |chunk| {
+                    let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
+                    nary_mr(view.hasher.as_ref(), &refs)
+                })
+                .unwrap_or_else(|| view.hasher.empty());
                 let mut expected_root = None;
                 for &(tid, ref r) in trusted_roots {
                     if tid == alg_id {
@@ -1682,7 +1669,7 @@ impl<S: Storage> NaryMerkleLog<S> {
                 frontier_coords.push((i, 0));
                 *alg_size += 1;
 
-                let merges = reduction_count(*alg_size - 1, self.config.arity);
+                let merges = reduction_count(*alg_size - 1, self.arity);
                 for _ in 0..merges {
                     if frontier.len() < self.config.arity as usize {
                         return Ok(false); // Frontier underflow!
@@ -1728,14 +1715,11 @@ impl<S: Storage> NaryMerkleLog<S> {
         // Verify final recomputed roots match the current logger roots
         for (&alg_id, view) in &self.algs {
             let (frontier, ..) = &alg_frontiers[&alg_id];
-            let folded = if frontier.is_empty() {
-                view.hasher.empty()
-            } else {
-                fold_frontier(frontier.clone(), self.config.arity as usize, |chunk| {
-                    let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
-                    nary_mr(view.hasher.as_ref(), &refs)
-                })
-            };
+            let folded = fold_frontier(frontier.clone(), self.arity, |chunk| {
+                let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
+                nary_mr(view.hasher.as_ref(), &refs)
+            })
+            .unwrap_or_else(|| view.hasher.empty());
             let final_root = self.root_for_at(alg_id, end).await?;
             if !constant_time_eq(&folded, &final_root) {
                 return Ok(false); // Final root mismatch!

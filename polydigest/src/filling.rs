@@ -36,7 +36,7 @@
 //! kind selects only the materialization the caller wants back. A kind that
 //! cannot reproduce the committed layout fails the binding-root check.
 
-use spine::{Hasher, constant_time_eq, frontier_for_size, nary_mr};
+use spine::{Arity, Hasher, constant_time_eq, frontier_for_size, nary_mr};
 
 use crate::Sealed;
 use crate::root::combined_root;
@@ -243,7 +243,8 @@ pub fn fill<D: AsRef<[u8]>>(
     all_hashers: &[(u64, &dyn Hasher)],
 ) -> Result<FilledTree, FillError> {
     let tree_size = sealed.tree_size();
-    let k = sealed.arity();
+    let ka = sealed.typed_arity();
+    let k = ka.get();
 
     // ── The algorithm must have a committed frontier to fill against. ──
     if sealed.peaks(alg_id).is_none() {
@@ -265,7 +266,7 @@ pub fn fill<D: AsRef<[u8]>>(
     //    left-to-right partition of [0, tree_size) — the authoritative unroll
     //    boundary (INV-AUTH-BOUNDARY). A partition that does not cover the
     //    sealed size is an inconsistent basis and is rejected. ──
-    let partition = committed_partition(sealed, tree_size, k)?;
+    let partition = committed_partition(sealed, tree_size, ka)?;
 
     // ── Unroll each committed component over the real leaves it stands for.
     //    The algorithm is active at every position (the fill closes any gaps),
@@ -280,7 +281,7 @@ pub fn fill<D: AsRef<[u8]>>(
         let component = subtree_root(hasher, &leaf_data[lo..lo + span], k);
         component_roots.push(component);
     }
-    let member_root = kind.bag()(hasher, &component_roots, k);
+    let member_root = kind.bag()(hasher, &component_roots, ka);
 
     // ── Trustless verification: the rebuilt binding root must equal the one
     //    the Sealed committed. For a gapless single-algorithm fill the rebuilt
@@ -373,9 +374,10 @@ fn fill_error_from_missing_hasher(e: crate::Error) -> FillError {
 fn committed_partition(
     sealed: &Sealed,
     tree_size: u64,
-    k: u64,
+    ka: Arity,
 ) -> Result<Vec<(u64, u32)>, FillError> {
-    let canonical = frontier_for_size(tree_size, k);
+    let k = ka.get();
+    let canonical = frontier_for_size(tree_size, ka);
 
     let mut partition: Vec<(u64, u32)> = sealed
         .run_extents()

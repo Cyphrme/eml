@@ -24,7 +24,7 @@
 // `storage::MemoryStorageError` that way, and polydigest documents
 // `eml::proof::*` as the supported path to its append-only proof surface.
 pub use polydigest::{
-    AlgorithmMetas, AlgorithmSeed, AuditPayload, BindingProof, BoundSnapshot, ClaimedLeaf,
+    AlgorithmMetas, AlgorithmSeed, Arity, AuditPayload, BindingProof, BoundSnapshot, ClaimedLeaf,
     ConsistencyProof, CouplingProof, Epochs, FillError, FillKind, FilledTree, Hasher,
     InclusionProof, LeafProof, LogError, LogKind, LogResult, MemoryStorage, Meta, NaryMerkleLog,
     NodeWrite, NullRun, ProofStep, RunExtent, Seal, Sealed, SkeletonStep, SnapshotProof, Storage,

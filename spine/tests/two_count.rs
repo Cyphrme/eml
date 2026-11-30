@@ -14,7 +14,7 @@
 //! level below CML/CMT and hold for every tier built on the spine.
 
 use sha2::{Digest, Sha256};
-use spine::{Hasher, Seal, Subtree, evaluate, frontier_for_size, nary_mr};
+use spine::{Arity, Hasher, Seal, Subtree, evaluate, frontier_for_size, nary_mr};
 
 #[derive(Debug)]
 struct Sha256Hasher;
@@ -166,8 +166,9 @@ fn seal_run_extents_are_geometry_not_a_logical_count() {
     // (tree_size, arity) — independent of any leaf value, so it cannot be a
     // count of nulls (which are value-dependent and per-tree-divergent).
     let arity = 2u64;
+    let k = Arity::new(arity).expect("2 is a valid arity");
     for size in 1u64..16 {
-        let geometry: Vec<(u64, u32)> = frontier_for_size(size, arity)
+        let geometry: Vec<(u64, u32)> = frontier_for_size(size, k)
             .into_iter()
             .filter(|&(_, height)| height >= 1)
             .collect();
@@ -175,7 +176,7 @@ fn seal_run_extents_are_geometry_not_a_logical_count() {
         // Build a Seal over an arbitrary single algorithm; its run_extents must
         // match the pure geometry exactly. A peak's *value* never enters, so the
         // run-extent cannot be carrying a null count.
-        let peaks: Vec<Vec<u8>> = frontier_for_size(size, arity)
+        let peaks: Vec<Vec<u8>> = frontier_for_size(size, k)
             .iter()
             .map(|&(left, height)| {
                 // Any deterministic filler; the extent is value-independent.

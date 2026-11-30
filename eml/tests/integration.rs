@@ -3049,7 +3049,7 @@ fn test_reduction_count_overflow() {
     // u64::MAX + 1 == 2^64, which is divisible by 2 exactly 64 times.
     // Verify the function returns the correct count without panicking or
     // looping infinitely.
-    let res = eml::reduction_count(u64::MAX, 2);
+    let res = eml::reduction_count(u64::MAX, eml::Arity::new(2).expect("valid arity"));
     assert_eq!(res, 64);
 }
 
