@@ -295,7 +295,7 @@ pub fn fill<D: AsRef<[u8]>>(
     // mismatches: the two topologies commit different roots.)
     let committed = sealed
         .binding_root(alg_id, hasher, all_hashers, kind.bag())
-        .map_err(fill_error_from_missing_hasher)?
+        .map_err(|e| fill_error_from_combinator(e, alg_id))?
         .ok_or(FillError::UnknownAlgorithm(alg_id))?;
     let rebuilt_binding =
         rebuilt_binding_root(sealed, alg_id, hasher, &member_root, all_hashers, kind)?;
@@ -332,7 +332,7 @@ fn rebuilt_binding_root(
     // would compare against a binding root no algorithm committed.
     let mut members = sealed
         .all_member_roots(all_hashers, kind.bag())
-        .map_err(fill_error_from_missing_hasher)?;
+        .map_err(|e| fill_error_from_combinator(e, alg_id))?;
     for (id, mr) in &mut members {
         if *id == alg_id {
             *mr = member_root.to_vec();
@@ -348,18 +348,18 @@ fn rebuilt_binding_root(
 }
 
 /// Map a combinator [`crate::Error`] from a member/binding-root fold into the
-/// fill error channel. Only [`spine::Error::MissingHasher`] can arise here — the
-/// timeline and arity were validated when the `Sealed` was constructed — so any
-/// other variant is unreachable on this path.
-fn fill_error_from_missing_hasher(e: crate::Error) -> FillError {
+/// fill error channel. [`spine::Error::MissingHasher`] is the only variant a
+/// well-formed `Sealed` can produce here: its timeline and arity were
+/// validated at construction. Any other variant means the committed basis
+/// cannot be folded into the binding root at all, so it is reported as the
+/// binding root not being reproduced rather than assumed away.
+fn fill_error_from_combinator(e: crate::Error, alg_id: u64) -> FillError {
     match e {
         crate::Error::Spine(spine::Error::MissingHasher { alg_id }) => {
             FillError::MissingHasher { alg_id }
         },
         crate::Error::Spine(spine::Error::BadArity | spine::Error::MalformedFrontier)
-        | crate::Error::MalformedEpochs => {
-            unreachable!("binding-root fold over a validated Sealed yields only MissingHasher")
-        },
+        | crate::Error::MalformedEpochs => FillError::BindingRootMismatch { alg_id },
     }
 }
 

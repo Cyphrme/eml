@@ -54,6 +54,16 @@ impl BoundSnapshot {
         Ok(Self { seal, alg_epochs })
     }
 
+    /// Replace the seal's opaque metadata. The timeline is validated against
+    /// the seal's tree size alone, which metadata does not touch, so no
+    /// re-validation is needed and none can fail.
+    pub(crate) fn with_meta(self, meta: spine::Meta) -> Self {
+        Self {
+            seal: self.seal.with_meta(meta),
+            alg_epochs: self.alg_epochs,
+        }
+    }
+
     /// A read borrow of the underlying structural seal.
     #[must_use]
     pub fn seal(&self) -> &Seal {

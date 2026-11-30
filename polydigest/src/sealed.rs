@@ -93,11 +93,8 @@ impl Sealed {
     /// Attach an opaque metadata payload, consuming and returning `self`.
     #[must_use]
     pub fn with_meta(self, meta: Meta) -> Self {
-        let alg_epochs = self.snapshot.alg_epochs().to_vec();
-        let seal = self.snapshot.seal().clone().with_meta(meta);
-        // The timeline already validated at construction, so re-binding cannot fail.
         Self {
-            snapshot: BoundSnapshot::new(seal, alg_epochs).expect("timeline already validated"),
+            snapshot: self.snapshot.with_meta(meta),
             dormant: self.dormant,
         }
     }
