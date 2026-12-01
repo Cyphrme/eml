@@ -11,8 +11,8 @@
 
 **Status.** Proposed, revised once after review. Nothing here is
 implemented. The section *Open for the maintainer* lists what is not
-decided; the first item there, what a proof from this tree may claim,
-blocks the proof part of the design and nothing else.
+decided. What a proof from this tree shows is decided, and is stated in
+*What a proof shows*.
 
 **Audience.** Engineers working on this repository or on a protocol that
 keeps mutable state in a Merkle tree. Familiarity with
@@ -32,9 +32,9 @@ it was built in. Every set of at most 256 entries hashes exactly as a flat
 sorted list does today. Changing one entry rehashes its bucket and the
 nodes above it, not the tree.
 
-The tree gives a root and lookup by key. It does **not**, as designed
-here, give a short proof that an entry is in it: with the hashing left as
-it is, such a proof is unsound. That is the first open item.
+The tree gives a root and lookup by key. A proof from it shows that a
+value is under a root, and nothing more. Hashing is untagged, as
+everywhere in this repository, and stays so.
 
 ---
 
@@ -119,8 +119,7 @@ trie node and child containers. This design needs the rule in both
 directions: a prefix is a bucket exactly when at most `b` keys lie under
 it, so a group that shrinks to `b` becomes a bucket again. **No
 authenticated structure in production use was found that has property 1.**
-The hashed b-trie with flat bucket roots is new in this document, and the
-place where its newness matters is the open item on proofs.
+The hashed b-trie with flat bucket roots is new in this document.
 
 This repository's own models already require the rest. The fold-closed log
 model serves lookup by identity with "a keyed tree whose shape is a
@@ -245,8 +244,8 @@ root to an entry is the sequence of key bytes at which branching occurs,
 ending in its bucket. A change to another entry alters that path only if
 it moves a prefix of this key across the bucket capacity.
 
-This is a statement about placement. It is not a statement about what a
-proof establishes; see the first open item.
+This is a statement about placement. What a proof establishes is stated
+in *What a proof shows*.
 
 *Evaluators.* After inserting or removing a key that shares no branching
 node with `k`, the nodes on `k`'s path are the same nodes. After a change
@@ -290,7 +289,7 @@ This is `cmt`'s bulk registration, plus the removal `cmt` lacks. A leaf
 whose payload has no value for a family is still expressible: the
 application's `Hasher` returns the null constant for it, as it does today.
 What is not carried over is `add_algorithm_at`, which registers a family
-for one cell only. Whether that is needed is the third open item.
+for one cell only. Whether that is needed is the second open item.
 
 *Evaluator.* A property test: after any sequence of family additions and
 removals, each registered family's root equals the reference, and an
@@ -420,42 +419,34 @@ Conditions:
   block one of its own future keys by planting that nonce; it can remove
   the nonce to unblock it. The state `H(t‖t‖x)` then never arises.
 
+### What a proof shows
+
+Decided by the maintainer; not open.
+
+Hashing is untagged: no type byte, prefix or key enters a hash input. So
+a value an owner chose can equal the digest of a node, and a proof cannot
+tell an entry from a node, or say at which key a value sits. That is a
+known and accepted consequence of leaves that are deliberately not
+distinguished from one another. It is not a defect of this tree, and no
+tag is added to remove it.
+
+The contract is therefore narrow. **A proof shows that a value is under a
+root, and nothing more.** It does not show that the value is an entry,
+what kind of entry it is, or its key.
+
+Any claim about a typed member is the consumer's to verify from the typed
+member itself. A consumer that must convince a third party that a key or
+a signed message belongs to a state gives the member as its typed value,
+and the verifier checks that value by its own rules (a key is a valid
+key, a message verifies under its signature), computes the digests from
+it, recomputes each level from the disclosed children with the tree's own
+rule, and compares the result with the root it trusts. It takes no shape
+and no intermediate digest from the prover. The motivating consumer's
+verifiers already work this way.
+
 ### Open for the maintainer
 
-#### 1. What a proof from this tree may claim (blocking for proofs)
-
-The first draft said a membership proof was sound because the verifier
-computes the leaf digest from the entry. That is wrong, and four reviews
-showed it independently.
-
-- With an unprefixed hasher, `leaf(c1‖c2) = node(c1, c2)`. An interior
-  node has a leaf preimage: its children's digests concatenated. In a
-  one-bucket tree of five entries, the payload made of the five leaf
-  digests verifies with an empty proof.
-- With a hasher whose leaf is the payload's own bytes, as the motivating
-  consumer's is, an entry whose value its owner chose can be read as a
-  node. One planted value `H(t1‖t2‖t3)` makes `t1`, `t2` and `t3` each
-  verify as members, though none is an entry.
-- No key is hashed and a path carries no key bytes, so a proof cannot
-  show that a payload is *at* a key.
-- A path carries no depth and no node type, so the verifier cannot tell a
-  bucket from an interior node.
-
-None of this needs a collision or a preimage. The root, lookup and every
-property above are unaffected. What is open is the proof contract. The
-options the reviews named:
-
-| Option | What changes | Roots of at most 256 entries | What it gives | What it costs |
-| :-- | :-- | :-- | :-- | :-- |
-| **(a) Label interior-node hashes** (a type byte and the branching byte in the hash input of interior nodes only) | Hashing above 256 entries | Unchanged: interior nodes exist only above 256 | Above 256, each step's type and key byte are checkable, so a path is tied to a key prefix | A tag in a hash input, which the consumer's standing rule forbids and the Spine's unprefixed hashers avoid. A tree that is one bucket, which is every tree of at most 256 entries, is still untagged, so the five-digest forgery above remains |
-| **(b) Full opening** (the verifier is given a node's whole child list, takes the member as a typed value whose leaf digest it computes, and folds every level itself with the tree's own rule) | The proof contract; no hashing | Unchanged at every size | Sound for members the application can type, such as a key or a signed message. No shape is taken from the prover | Proof size is the whole bucket (the same 255 digests a path would carry). Above 256 entries a sub-bucket is again an unopened digest, so soundness needs every entry disclosed, linear in `n`, or (a) as well |
-| **(c) Commit keys into hashes** (the leaf digest covers the key, as Jellyfish Merkle Tree's does) | Every leaf | **Changed**, unless the key is itself the leaf digest | Key-to-value binding; with (a), absence proofs | Every root the consumer has, its identifiers, and its whole corpus |
-| **(d) No proof from the tree** (the crate offers roots and lookup; a consumer that must convince a third party discloses entries and the third party rebuilds the root with the crate) | The API | Unchanged | Nothing to get wrong in the crate | The same disclosure as (b), stated as the consumer's job |
-
-(b) is the form the motivating consumer has already decided for its own
-verifiers. (a) and (b) combine. This document does not choose.
-
-#### 2. The data tree
+#### 1. The data tree
 
 *Its shape.* The consumer's specification says "DR is sorted by `now` and
 secondarily `czd`"; "Data Tree (DT) is a binary Merkle Tree that stores
@@ -483,7 +474,7 @@ second tree type) or keeping the flat hash (no incremental update).
 The key, auth, state and principal trees are bounded by keys and nonces;
 no review objected to holding those in memory.
 
-#### 3. Per-node null digests per family
+#### 2. Per-node null digests per family
 
 The consumer's specification says of multi-algorithm trees: "A particular
 node is only populated in trees where the digest is calculated; in variant
@@ -495,7 +486,7 @@ and drops registering a family for a single entry. No current caller uses
 it. Whether the specification's sentence requires more than the `Hasher`
 gives is the question.
 
-#### 4. Smaller choices
+#### 3. Smaller choices
 
 - The crate's name. Proposed: `canonical-kt`, library name `ckt`. Both
   names were free on crates.io when checked. The pairing with
