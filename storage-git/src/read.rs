@@ -12,7 +12,8 @@ use gix::ObjectId;
 use crate::error::GitStorageError as Error;
 use crate::gitutil;
 use crate::layout::{
-    TOP_LEVEL_EPOCHS, TOP_LEVEL_LEAVES, TOP_LEVEL_NODES, hex2, hex16, trimmed_key_segments,
+    TOP_LEVEL_EPOCHS, TOP_LEVEL_KEYED, TOP_LEVEL_LEAVES, TOP_LEVEL_NODES, hex2, hex16,
+    keyed_segments, trimmed_key_segments,
 };
 
 /// Read item `index`'s raw leaf payload out of the checkpoint tree at
@@ -52,6 +53,22 @@ pub(crate) fn get_node(
     let mut segments = vec![hex16(alg_id), hex2(u64::from(height))];
     segments.extend(trimmed_key_segments(left));
     match gitutil::resolve_at_path(repo, n, &segments)? {
+        Some(id) => Ok(Some(gitutil::read_blob(repo, id)?)),
+        None => Ok(None),
+    }
+}
+
+/// Read the keyed record under `key` out of the checkpoint tree at
+/// `tree_id`, or `None` if no record sits at its derived path.
+pub(crate) fn get_keyed(
+    repo: &gix::Repository,
+    tree_id: ObjectId,
+    key: &[u8],
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(k) = gitutil::find_entry(repo, tree_id, TOP_LEVEL_KEYED)? else {
+        return Ok(None);
+    };
+    match gitutil::resolve_at_path(repo, k, &keyed_segments(key))? {
         Some(id) => Ok(Some(gitutil::read_blob(repo, id)?)),
         None => Ok(None),
     }

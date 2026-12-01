@@ -96,6 +96,13 @@ impl Storage for FaultInjectingStorage {
             .map_err(|_| FaultError::Storage)
     }
 
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        self.inner
+            .get_keyed(key)
+            .await
+            .map_err(|_| FaultError::Storage)
+    }
+
     async fn load_algorithm_metas(&self) -> Result<eml::AlgorithmMetas, Self::Error> {
         self.inner
             .load_algorithm_metas()

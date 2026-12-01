@@ -9,9 +9,11 @@
 //! and `WriteOp::PutKeyed { key, value }`, `DeleteKeyed { key }`,
 //! `ExpectKeyed { key, value: Option<&[u8]> }` (`None`: the record is absent).
 //!
-//! Not pinned, because the design is silent: an `ExpectKeyed` naming a key
-//! that the same `apply` also writes, deleting an absent record, and empty
-//! keys or values.
+//! The design is silent on three edges, which `edge_semantics` pins to what the
+//! trait documents: an `ExpectKeyed` is checked against the store as it stood
+//! before the `apply`, whatever the same call writes; deleting an absent
+//! record succeeds; empty keys and empty values are legal. Operations take
+//! effect in order, so a later write to a key wins.
 #![allow(dead_code)]
 
 use std::future::Future;
@@ -170,6 +172,45 @@ pub async fn keyed_records_and_log_state_do_not_alias<S: Storage>(mut s: S) {
     assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"v"[..]));
 }
 
+/// The three edges the design leaves silent, and write order.
+pub async fn edge_semantics<S: Storage>(mut s: S) {
+    s.apply(&[WriteOp::DeleteKeyed { key: b"absent" }]).await.expect("deleting an absent record");
+    assert_eq!(get(&s, b"absent").await, None);
+
+    put(&mut s, b"", b"under the empty key").await;
+    put(&mut s, b"empty", b"").await;
+    assert_eq!(get(&s, b"").await.as_deref(), Some(&b"under the empty key"[..]));
+    assert_eq!(get(&s, b"empty").await, Some(vec![]), "an empty value is a record, not an absence");
+    s.apply(&[WriteOp::DeleteKeyed { key: b"" }]).await.unwrap();
+    assert_eq!(get(&s, b"").await, None);
+
+    // Expectations are about the store before the call, wherever they sit and
+    // whatever the call writes.
+    put(&mut s, b"k", b"old").await;
+    s.apply(&[
+        WriteOp::PutKeyed { key: b"k", value: b"new" },
+        WriteOp::ExpectKeyed { key: b"k", value: Some(b"old") },
+        WriteOp::PutKeyed { key: b"fresh", value: b"f" },
+        WriteOp::ExpectKeyed { key: b"fresh", value: None },
+    ])
+    .await
+    .expect("expectations see the store before the call");
+    assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"new"[..]));
+    let r = s
+        .apply(&[WriteOp::PutKeyed { key: b"k", value: b"newer" }, WriteOp::ExpectKeyed { key: b"k", value: Some(b"new!") }])
+        .await;
+    assert!(r.is_err());
+    assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"new"[..]));
+
+    // Later operations win.
+    s.apply(&[WriteOp::PutKeyed { key: b"w", value: b"1" }, WriteOp::DeleteKeyed { key: b"w" }]).await.unwrap();
+    assert_eq!(get(&s, b"w").await, None, "put then delete");
+    s.apply(&[WriteOp::DeleteKeyed { key: b"k" }, WriteOp::PutKeyed { key: b"k", value: b"again" }]).await.unwrap();
+    assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"again"[..]), "delete then put");
+    s.apply(&[WriteOp::PutKeyed { key: b"k", value: b"1" }, WriteOp::PutKeyed { key: b"k", value: b"2" }]).await.unwrap();
+    assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"2"[..]), "put then put");
+}
+
 /// Differential: random batches of puts, deletes and expectations (a leading
 /// expectation holds or does not) against a plain map with all-or-nothing
 /// batches. Within one batch keys are distinct, which keeps the model free
@@ -233,6 +274,7 @@ macro_rules! keyed_conformance_tests {
         keyed_conformance_tests!(@one $fresh, failed_expect_changes_nothing);
         keyed_conformance_tests!(@one $fresh, keyed_and_log_operations_are_one_atomic_apply);
         keyed_conformance_tests!(@one $fresh, keyed_records_and_log_state_do_not_alias);
+        keyed_conformance_tests!(@one $fresh, edge_semantics);
         #[test]
         fn agrees_with_a_model() {
             $crate::keyed_conformance::agrees_with_a_model(|| $fresh);
