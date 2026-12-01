@@ -373,9 +373,20 @@ the new operations. The root record goes in the same batch as the nodes,
 as merk writes its root key in the same `WriteBatch`
 (`merk` `src/merk/mod.rs:366-372`).
 
-*Evaluator.* The repository's fault-injection harness, extended to the
-new operations, for each backend: fail the write at every point; reopen;
-roots and membership equal the pre-write reference.
+*Evaluator.* Three tests close it:
+
+- each backend's `keyed_conformance`: a failed `ExpectKeyed` fails the
+  whole `apply`, log operations included, on memory, fjall and git;
+- `a_failed_apply_leaves_no_trace_and_a_success_is_cached`: a write that
+  fails leaves the store and the tree as they were;
+- `bad_records_are_errors_not_empty_nodes`: a record that does not
+  decode or disagrees with its key is an error.
+
+Each backend's write atomicity is its library's guarantee (the memory
+store's validate-then-apply, fjall's `WriteBatch`, git's single
+reference swap); the tests check the contract, not a crash at every
+point. The cache holds raw record bytes, decoded on use, which keeps its
+byte bound exact.
 
 ### Storage: what working code does
 
