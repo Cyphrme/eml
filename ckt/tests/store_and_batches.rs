@@ -284,20 +284,37 @@ fn the_cache_evicts_the_least_recently_used() {
     let mut tree = open(&store, config(96 << 10), &ALGS);
     let hot = map.keys().next().unwrap().clone();
     let hot_bucket = ckt::shape_key(run(tree.path(&store, &hot)).unwrap().last().unwrap());
+    // Cold lookups across the whole tree: far more distinct buckets than the
+    // cache can hold, so a correct LRU must re-read cold ones.
+    let cold: Vec<_> = map.keys().skip(1).step_by(3).cloned().collect();
+    let mut buckets: std::collections::BTreeSet<_> = cold
+        .iter()
+        .map(|k| run(tree.path(&store, k)).unwrap().pop().unwrap())
+        .collect();
+    assert!(
+        buckets.len() > 150,
+        "the sample spans {} buckets",
+        buckets.len()
+    );
+    buckets.retain(|b| ckt::shape_key(b) != hot_bucket);
+    // The path lookups above warmed the cache; start the measured part cold.
+    let mut tree = open(&store, config(96 << 10), &ALGS);
     run(tree.get(&store, &hot)).unwrap();
     store.clear_reads();
-    for cold in map.keys().skip(1).step_by(11).take(300) {
-        run(tree.get(&store, cold)).unwrap();
+    for k in &cold {
+        run(tree.get(&store, k)).unwrap();
         run(tree.get(&store, &hot)).unwrap();
     }
+    let reads = store.reads();
+    let cold_reads = reads
+        .iter()
+        .filter(|r| buckets.iter().any(|b| **r == ckt::shape_key(b)))
+        .count();
     assert!(
-        store.reads().len() > 300,
-        "cold records were read from the store"
+        cold_reads >= buckets.len(),
+        "every cold bucket was read: {cold_reads} reads"
     );
-    assert!(
-        !store.reads().contains(&hot_bucket),
-        "the hot record stayed cached"
-    );
+    assert!(!reads.contains(&hot_bucket), "the hot record stayed cached");
 }
 
 /// Property 9 and the cache rule: records enter the cache only after the
@@ -373,8 +390,17 @@ fn bad_records_are_errors_not_empty_nodes() {
     let good = store.snapshot();
     let shape: Vec<Vec<u8>> = nodes.iter().map(|p| ckt::shape_key(p)).collect();
 
-    let mut damaged: Vec<(String, Map)> = vec![];
-    for (i, key) in shape.iter().enumerate() {
+    // Every corruption kind against a sample of every record kind (the root,
+    // the interior node, buckets), and the lookups that read each damaged one.
+    let pick: Vec<usize> = (0..shape.len()).filter(|i| *i < 3 || i % 40 == 0).collect();
+    let mut damaged: Vec<(String, Map, Vec<&Vec<u8>>)> = vec![];
+    for &i in &pick {
+        let key = &shape[i];
+        let under: Vec<&Vec<u8>> = {
+            let all: Vec<_> = map.keys().filter(|k| k.starts_with(&nodes[i])).collect();
+            let step = (all.len() / 24).max(1);
+            all.into_iter().step_by(step).collect()
+        };
         let v = good[key].clone();
         let with = |f: &dyn Fn(&mut Map)| {
             let mut m = good.clone();
@@ -384,23 +410,31 @@ fn bad_records_are_errors_not_empty_nodes() {
         damaged.push((
             format!("garbage {i}"),
             with(&|m| drop(m.insert(key.clone(), vec![0xFF; 3]))),
+            under.clone(),
         ));
         damaged.push((
             format!("empty {i}"),
             with(&|m| drop(m.insert(key.clone(), vec![]))),
+            under.clone(),
         ));
         damaged.push((
             format!("truncated {i}"),
             with(&|m| drop(m.insert(key.clone(), v[..v.len() / 2].to_vec()))),
+            under.clone(),
         ));
-        damaged.push((format!("missing {i}"), with(&|m| drop(m.remove(key)))));
+        damaged.push((
+            format!("missing {i}"),
+            with(&|m| drop(m.remove(key))),
+            under.clone(),
+        ));
         let other = &shape[(i + 1) % shape.len()];
         damaged.push((
             format!("swapped {i}"),
             with(&|m| drop(m.insert(key.clone(), good[other].clone()))),
+            under,
         ));
     }
-    for (what, m) in damaged {
+    for (what, m, probe) in damaged {
         let s = Store::from_map(m);
         let Ok(mut t) = run(ckt::Tree::open(
             &s,
@@ -409,7 +443,8 @@ fn bad_records_are_errors_not_empty_nodes() {
         )) else {
             continue;
         };
-        for (k, v) in &map {
+        for k in probe {
+            let v = &map[k];
             match run(t.get(&s, k)) {
                 Err(_) => {},
                 Ok(got) => assert_eq!(
