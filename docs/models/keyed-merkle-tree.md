@@ -5,14 +5,17 @@
   keys to payloads whose shape is a function of its key set alone, whose
   root for a small set is the plain canonical Merkle root over the sorted
   entries, and which carries one digest tree per hash algorithm over one
-  shape. It replaces the positional mutable tree (`cmt`). This document is
-  a design for review; no code exists for it yet.
+  shape. Its nodes persist through the repository's storage seam, with a
+  bounded cache in memory. It replaces the positional mutable tree
+  (`cmt`). This document is a design for review; no code exists for it
+  yet.
 -->
 
-**Status.** Proposed, revised once after review. Nothing here is
-implemented. The section *Open for the maintainer* lists what is not
-decided. What a proof from this tree shows is decided, and is stated in
-*What a proof shows*.
+**Status.** Proposed, not approved. Revised after review, and again to
+store its nodes instead of holding the whole tree in memory. Nothing here
+is implemented. *Decided defaults* lists what earlier rulings settle;
+*For the maintainer's review* lists what this revision adds that no ruling
+covers.
 
 **Audience.** Engineers working on this repository or on a protocol that
 keeps mutable state in a Merkle tree. Familiarity with
@@ -35,6 +38,15 @@ nodes above it, not the tree.
 The tree gives a root and lookup by key. A proof from it shows that a
 value is under a root, and nothing more. Hashing is untagged, as
 everywhere in this repository, and stays so.
+
+The tree is not held in memory. Each node is a record in the store, under
+a key that says where the node sits. A change reads the nodes on one path,
+returns the changed nodes as a batch, and writes nothing; applying the
+batch persists it in one atomic write, and dropping it discards the
+change. Memory holds a bounded cache of recently used nodes. Opening a
+tree reads one record. The tree rule is this document's own; the storage
+machinery around it follows what production keyed trees do, cited in
+*Storage: what working code does*.
 
 ---
 
@@ -76,6 +88,9 @@ group, are rehashed.
 - The `Hasher` seam. The application decides what a leaf digest is under
   each algorithm.
 - One copy of the data and one digest tree per algorithm beside it.
+- The storage seam. Nodes go through the `Storage` trait the append-only
+  log already uses, and its fjall and git backends, with one addition
+  (see *The store seam*).
 - The append-only log, its seals, snapshots and proofs. None of it is
   touched.
 
@@ -285,35 +300,182 @@ family has no root and costs nothing on later changes. There is no
 timeline: a mutable tree has no notion of a position at which an algorithm
 started.
 
-This is `cmt`'s bulk registration, plus the removal `cmt` lacks. A leaf
-whose payload has no value for a family is still expressible: the
-application's `Hasher` returns the null constant for it, as it does today.
-What is not carried over is `add_algorithm_at`, which registers a family
-for one cell only. Whether that is needed is the second open item.
+This is `cmt`'s bulk registration, plus the removal `cmt` lacks. What is
+not carried over is `add_algorithm_at`, which registers a family for one
+cell only: a family covers every node or none (see *Decided defaults*).
+
+Both walk every node, so neither fits in one batch held in memory.
+Registering writes the family's digest records in bounded batches and
+then, in a last atomic write, lists the family in the root record; until
+that write the family does not exist. Removing does the reverse: one
+atomic write takes the family out of the root record, then its records
+are deleted in bounded batches. A crash in between leaves records no root
+record names; they are never read, and the next registration or removal
+of that family overwrites or deletes them.
 
 *Evaluator.* A property test: after any sequence of family additions and
 removals, each registered family's root equals the reference, and an
 instrumented hasher for a removed family is never called again.
 
-#### 8. Discarding a change
+#### 8. A change is a batch
 
-*Property.* A tree value can be copied in constant time, and a change to
-one copy leaves the other untouched.
+*Property.* A change reads the store and writes nothing. It returns the
+new roots and a **batch**: the node records to put, the node keys to
+delete, and the new root record. Dropping the batch discards the change.
+Applying it persists the change in one atomic write. That is one
+mechanism for both, as in Jellyfish Merkle Tree, whose `put_value_set`
+returns the new root hash with a `TreeUpdateBatch` and leaves the write
+to the caller (`jmt` `src/tree.rs:348-360`, `src/writer.rs:129-133`).
 
-The consumer applies a batch of changes that may be refused as a whole. It
-needs the pre-batch tree intact until the batch is accepted. Nodes are
-immutable and shared; a change builds new nodes for the changed bucket and
-its ancestors and shares the rest. This is path copying, which Driscoll,
-Sarnak, Sleator and Tarjan (1989) describe as the existing method, due
-independently to Myers and others, that their own techniques improve on.
-Dropping a copy discards its changes.
+A further change can be made on top of a batch that has not been applied.
+Lookups then read the batch first, then the cache, then the store, the
+order of Jellyfish's `TreeCache` (`jmt` `src/tree_cache.rs:224-234`). The
+consumer applies several changes that may be refused as a whole: it
+chains them on one batch and applies or drops the result.
 
-*Evaluators.* Isolation: take a copy, apply any changes to it, and the
-original's roots and membership are unchanged. Sharing: after a one-entry
-change, every node off the changed path is the same allocation in both
-copies, and the number of new nodes is at most the path length plus the
-children of one split. A deep copy passes the first test and fails the
-second.
+A batch names the root record it was computed from. Applying it against
+a store whose root record differs is refused and writes nothing, so a
+batch computed from a stale state cannot land.
+
+*Evaluators.* Isolation: after any changes returned as a batch and
+dropped, the store's records are byte-identical and the tree's roots and
+membership are unchanged. Equivalence: applying the batch and reopening
+from the store with an empty cache gives the reference's roots and
+membership. Size: a one-entry change puts at most one record per node on
+its path per family plus the children of one split, and reads no record
+off that path. Staleness: of two batches computed from one root, the
+second to be applied is refused.
+
+#### 9. Bounded memory
+
+*Property.* Nothing the tree holds in memory grows with the number of
+entries. Resident memory is at most the cache's capacity plus the batch
+being built, and a batch is bounded by one path and one split per change
+in it. Opening a tree reads the root record and nothing else; nothing is
+rebuilt on load.
+
+*Evaluator.* With a counting store and a fixed cache capacity, for trees
+of 1,000, 16,000 and 65,536 entries: opening reads one record; a
+one-entry change reads at most the bound of property 8; the cache's
+reported size never passes its capacity; the three sizes give the same
+resident bound. The same operations with cache capacity zero give the
+same roots and membership.
+
+#### 10. A failed write changes nothing
+
+*Property.* The batch, the root record and the consumer's own writes in
+the same call land together or not at all. After a write that fails at
+any point, the store holds the state before it.
+
+This is the storage trait's existing rule ("all-or-nothing semantics: a
+crash between any two ops ... must leave no partial state") applied to
+the new operations. The root record goes in the same batch as the nodes,
+as merk writes its root key in the same `WriteBatch`
+(`merk` `src/merk/mod.rs:366-372`).
+
+*Evaluator.* The repository's fault-injection harness, extended to the
+new operations, for each backend: fail the write at every point; reopen;
+roots and membership equal the pre-write reference.
+
+### Storage: what working code does
+
+The tree rule above has no production precedent (see *Prior art*). The
+machinery that stores a keyed Merkle tree does, and this design takes it
+from code that was read. Paths are in each project's repository.
+
+| Problem | What the code does | Taken here |
+| :-- | :-- | :-- |
+| What a node is called in the store | Jellyfish: `NodeKey { version, nibble_path }` (`src/node_type.rs:51-56`). go-ethereum's path scheme: the trie path prefix (`trie/trie.go:774-780`). merk: the node's own key (`src/tree/walk/fetch.rs:8-9`) | The prefix `p` of the definitions. A change overwrites the record in place |
+| Loading only what a change touches | go-ethereum keeps children as `hashNode` placeholders resolved on demand (`trie/trie.go:763-780`). merk has `Link::Reference` beside `Link::Loaded` (`src/tree/link.rs:14-44`) | A child is a reference until it is read |
+| The store seam | Read by byte key; write one batch of puts and deletes. go-ethereum's `writeNodes` deletes and writes into one batch (`triedb/pathdb/flush.go:41-57`); merk likewise (`src/merk/mod.rs:354-395`) | `get`, and put, delete and the root record in one atomic `apply` |
+| Discarding a refused change | Jellyfish returns the batch and writes nothing (above) | Property 8 |
+| A cache of hot nodes | IAVL: an LRU counted in nodes, filled after commit, "to ensure that we do not have a period where the tree and the cache differ" (`nodedb.go:382`, `cache/cache.go:30-60`). go-ethereum: a fixed-size clean cache. Dolt: a striped LRU (`go/store/prolly/tree/node_cache.go:30-135`) | A bounded LRU, filled after a successful apply |
+| Old versions | Jellyfish and IAVL keep versions for historical reads and prune them; merk keeps the latest only | Latest only: no version in a key, nothing to prune |
+
+Three departures from that code, each with its cause:
+
+- No key and no type tag enters a hash. All three hash a key or a typed
+  encoding. Here the canonical root is the fold over children as they
+  are, and hashing is untagged by ruling.
+- Several hash families over one shape. None of them has more than one.
+  A node's shape is stored once and its digests once per family.
+- Split and merge are not separate code (see *Implementation control*).
+  merk and go-ethereum write them separately.
+
+#### Node records
+
+A node is stored where it branches. A run of prefixes that each have a
+single child is not stored; the reference to the child names the prefix
+at which branching resumes. This is the compression a PATRICIA trie
+performs, and it is where promotion already puts the digest.
+
+| Record | Key | Value |
+| :-- | :-- | :-- |
+| Root | a reserved key | the registered families and each one's root digest; the entry count; the root node's prefix |
+| Shape of a bucket | `shape`, `p` | its entries in key order: key and payload |
+| Shape of an interior node | `shape`, `p` | for each child in order: its next byte, the prefix its node is stored at, and its entry count; and the entry whose key is `p`, if any |
+| Digests | `digest`, family, `p` | the ordered list `nary_mr` folds for this node under this family: leaf digests for a bucket, child digests for an interior node |
+
+The digest record holds the node's children, not the node's own digest,
+so recomputing a node after one child changed reads one record, replaces
+one digest and folds. A node's own digest lives in its parent's record,
+and the root's in the root record. Entry counts are kept so that a merge
+is detected without reading the children: an interior node whose counts
+sum to at most `b` becomes a bucket.
+
+Records are read from the store, which is a boundary: a record that does
+not decode, or that disagrees with the key it was read under, is an
+error, never a panic and never an empty node.
+
+#### The store seam
+
+The storage trait today holds a log and nothing else. Its reads are by
+position (`get_leaf(index)`, `get_node(alg_id, left, height)`), and every
+write operation appends at the current count or changes algorithm
+metadata (`polydigest/src/storage.rs`, `WriteOp`). There is no read by
+key, no overwrite and no delete, so it cannot hold a keyed node as it is.
+The addition is the smallest that can:
+
+- one read: `get_keyed(&self, key: &[u8])`, returning the record or
+  `None`;
+- three operations in `WriteOp`, applied in the same atomic `apply` as
+  every other: `PutKeyed { key, value }`, `DeleteKeyed { key }`, and
+  `ExpectKeyed { key, value }`, which fails the whole `apply` if the
+  record under `key` is not `value` (`None`: absent). The trait already
+  requires an error "when a variant's precondition is violated";
+  `ExpectKeyed` is how a batch is held to the root record it was computed
+  from.
+
+Putting them on the existing trait, not a second one, is what lets a
+consumer write its tree changes and its log append in one atomic call.
+
+The backends:
+
+- **Memory** (`polydigest`): an ordered map of keyed records beside the
+  leaves and nodes.
+- **Fjall** (`storage-fjall`): a fourth keyspace beside `eml_leaves`,
+  `eml_nodes` and `eml_metadata`, under the same scope prefix, written in
+  the same `WriteBatch`; `drop_scope` clears it too.
+- **Git** (`storage-git`): a `keyed/` subtree whose path is derived from
+  the record's key alone, as nodes and leaves are today; a delete removes
+  the path in the same commit. The specification
+  [`storage-git.md`](../specs/storage-git.md) gains that layout.
+
+The tree crate does not depend on the storage trait. It defines a read
+seam of its own with the one read it needs and returns batches as data,
+the way the log engine reads through `cml::NodeReader` and leaves writes
+to its caller. `polydigest` adapts `Storage` to that seam and turns a
+batch into `WriteOp`s.
+
+#### The cache
+
+A least-recently-used cache of decoded records, bounded by the total size
+of the records it holds, with a capacity set by the consumer. It is
+bounded by size and not by count, as IAVL's is, because a bucket's size
+varies with its payloads. Records read from the store enter it. Records
+from a batch enter it only after the apply that wrote them has
+succeeded. It is a cache: with capacity zero the tree gives the same
+answers.
 
 ### Depth and cost
 
@@ -332,7 +494,13 @@ byte of shared prefix.
 | Root | 0 (read) | 0 |
 | Register a family | one per node | `n` plus one per child |
 | Remove a family | 0 | 0 |
-| Copy | 0 | 0 |
+| Drop a batch | 0 | 0 |
+
+Store operations, with `F` families and nothing cached: a one-entry
+change reads and puts at most `(L + 1)(1 + F)` records. A split puts at
+most `258(1 + F)`. A merge reads the shapes of at most 257 children and
+deletes their records. Registering or removing a family touches one
+record per node, in bounded batches. Opening reads one record.
 
 **Uniform keys.** For keys that are digests, `L` is about
 `log256(n / b)`. Models of the shape with uniform 32-byte keys gave, per
@@ -358,7 +526,8 @@ hasher, at sizes up to at least 65,536:
 - keys that are prefixes of other keys, of mixed lengths;
 - the chain above: cost within the ceiling;
 - oscillation across 256 and 257 entries under one prefix: each step
-  costs at most one bucket.
+  costs at most one bucket;
+- with a counting store: the record counts above.
 
 ### Implementation control and size
 
@@ -368,11 +537,19 @@ code paths; they are what the definition gives on either side of `b`.
 That sentence is the maintainability control: case analysis of split
 against merge is where this structure would grow.
 
-Expected source size, excluding tests: about 1,100 lines (nodes and the
-persistent update, 350; per-family digests and the fold, 200; family
-registration and removal, 100; lookup, iteration and errors, 200; the
-remainder documentation). That is an estimate made before any code. The
-stop line for this work is `cmt`'s 1,413 lines plus half, about 2,100.
+Expected source size, excluding tests. These are estimates made before
+any code.
+
+- The tree crate: about 1,650 lines (nodes and the update over an
+  overlay, 450; record encoding and checking, 200; per-family digests and
+  the fold, 200; family registration and removal in bounded batches, 150;
+  the cache, 120; lookup, iteration and errors, 230; the remainder
+  documentation). The earlier estimate, for a tree held in memory, was
+  1,100. The stop line for the crate is `cmt`'s 1,413 lines plus half,
+  about 2,100; the margin is now about 450 lines.
+- The store seam, outside the crate: about 380 lines (the trait and the
+  memory backend, 140; fjall, 90; git, 150). It is counted separately,
+  with its own stop line of 600.
 
 ### How the motivating consumer would key its components
 
@@ -444,54 +621,43 @@ rule, and compares the result with the root it trusts. It takes no shape
 and no intermediate digest from the prover. The motivating consumer's
 verifiers already work this way.
 
-### Open for the maintainer
+### Decided defaults
 
-#### 1. The data tree
+Each of these was open in an earlier revision and is settled by a ruling
+of the maintainer or by the consumer's specification.
 
-*Its shape.* The consumer's specification says "DR is sorted by `now` and
-secondarily `czd`"; "Data Tree (DT) is a binary Merkle Tree that stores
-user actions"; and "Principal may construct DT in append only mode. Nodes
-may represent ... Sorted Merkle Maps, Merkle Patricia Tries ... Sparse
-Merkle Trees". Its code hashes all actions as one flat list. Proposed, and
-unopposed in review: the data tree is this tree, keyed as above. The
-alternatives are a binary shape (root changes from three actions up, and a
-second tree type) or keeping the flat hash (no incremental update).
+- **The data tree is the principal's choice, and defaults to this tree.**
+  The consumer's specification leaves the structure open: "Principal may
+  construct DT in append only mode. Nodes may represent ... Sorted Merkle
+  Maps, Merkle Patricia Tries ... Sparse Merkle Trees". It fixes the
+  order: "DR is sorted by `now` and secondarily `czd`" (§3.7.7). The
+  default is this tree keyed by `now` then the action digest, as in the
+  table above. It is stored, so it is not held in memory and not rebuilt
+  on load, which is what the maintainer asked of a tree that grows with
+  every action.
+- **Hashing is untagged.** See *What a proof shows*.
+- **A family exists or it does not.** There are no per-node null digests
+  and no family registered for a single entry. The maintainer's words:
+  "there is only it exists or it doesn't."
+- **Equal keys are refused**, with a typed error, as property 6 states.
+- **The crate is `canonical-kt`, library name `ckt`.** Both names were
+  free on crates.io when checked.
 
-*Where it lives.* Two positions from review:
+### For the maintainer's review
 
-- Hold it in memory with the principal's other trees, rebuilt on load. One
-  tree type, no special case. But the data tree grows with every action
-  ever recorded, each load costs `O(actions)`, and that much stays in
-  memory, against the maintainer's rule that state held in memory must be
-  a bounded, rebuildable cache.
-- Do not hold it. A verifier never needs it: the consumer sets the data
-  root to the value a signer signed and does not recompute it. Only a
-  signer needs the root, so build the tree from stored actions when a
-  signer asks, and drop it. That costs `O(actions)` per signed data root
-  and holds nothing. A live data tree would wait for a storage-backed
-  tree, which is outside this work.
+This revision adds three things no ruling covers. The design is not
+approved until they are.
 
-The key, auth, state and principal trees are bounded by keys and nonces;
-no review objected to holding those in memory.
-
-#### 2. Per-node null digests per family
-
-The consumer's specification says of multi-algorithm trees: "A particular
-node is only populated in trees where the digest is calculated; in variant
-trees where a node value is not calculated the value remains null." `cmt`
-models that with `add_algorithm_at`, which gives one cell a digest under a
-family and leaves the rest null. This design keeps null leaves through the
-`Hasher` (a payload with no value for a family yields the null constant)
-and drops registering a family for a single entry. No current caller uses
-it. Whether the specification's sentence requires more than the `Hasher`
-gives is the question.
-
-#### 3. Smaller choices
-
-- The crate's name. Proposed: `canonical-kt`, library name `ckt`. Both
-  names were free on crates.io when checked. The pairing with
-  `canonical-mt` ends when `cmt` is deleted.
-- Equal entries: the rule above.
+1. **The storage trait gains a read and three operations**, and both
+   backends and the git storage specification change with it (*The store
+   seam*). It is a change to a trait every log user implements.
+2. **Family registration and removal are not one atomic write.** They
+   are bounded batches closed by one atomic write of the root record
+   (property 7), because one batch for the whole tree would hold the
+   whole tree in memory.
+3. **Size.** The crate's estimate leaves about 450 lines under its stop
+   line, and the store seam is a second piece of work of about 380
+   lines.
 
 ### Considered and not taken
 
@@ -509,14 +675,19 @@ a keyed tree; this is recorded so the choice is visible.
 ### Out of scope
 
 - Sealing, filling or converting a keyed tree to a log.
-- A storage backend.
+- Versions of a tree, historical reads and pruning. The store holds the
+  latest state.
+- More than one writer of a tree at a time. The storage trait's `apply`
+  takes exclusive access; `ExpectKeyed` refuses a stale batch.
 - Non-membership, range and consistency proofs.
-- Any change to `spine`, `cml`, the log driver, or the storage crates.
+- Any change to `spine`, `cml` or the log driver.
 - A binding root over families for the keyed tree, unless moving this
   repository's own users onto it shows one is used.
 
 ### What follows in this repository
 
+- The storage trait and its three backends gain keyed records, with the
+  fault-injection and conformance tests extended to them.
 - A new crate holds the tree, written against the evaluators above.
 - `polydigest`'s mutable wrapper and `emt` move onto it. `seal` on a
   mutable tree, `FillKind::Emt`, `rebalanced_skeleton` and
@@ -536,10 +707,6 @@ cited only for splitting a container at capacity.
   Tamper-Evident Logging*. USENIX Security 2009.
 - Dahlberg, R., Pulls, T., Peeters, R. *Efficient Sparse Merkle Trees*.
   NordSec 2016.
-- Driscoll, J., Sarnak, N., Sleator, D., Tarjan, R. *Making Data
-  Structures Persistent*. Journal of Computer and System Sciences 38(1),
-  1989. For persistence in general; it credits path copying to Myers and
-  others.
 - Flajolet, P. *On the Performance Evaluation of Extendible Hashing and
   Trie Searching*. Acta Informatica 20, 1983.
 - Heinz, S., Zobel, J., Williams, H. *Burst Tries: A Fast, Efficient Data
@@ -554,5 +721,15 @@ cited only for splitting a container at capacity.
 - Morrison, D. *PATRICIA: Practical Algorithm To Retrieve Information
   Coded in Alphanumeric*. Journal of the ACM 15(4), 1968.
 - RFC 9162, *Certificate Transparency Version 2.0*.
-- Jellyfish Merkle Tree: the `jmt` crate's node types.
 - Prolly trees: the Dolt storage engine documentation.
+
+Code read for *Storage: what working code does*, with the commit read.
+Paths and line numbers in that section are from a reading of these
+commits made for this design:
+
+- Jellyfish Merkle Tree, `penumbra-zone/jmt` at 9b363c6 (Apache-2.0).
+- IAVL, `cosmos/iavl` at 6e67cae (Apache-2.0).
+- merk, `nomic-io/merk` at 898cc4e (Apache-2.0).
+- go-ethereum, `ethereum/go-ethereum`, `trie` and `triedb/pathdb`, at its
+  tip on 2026-12-01 (LGPL-3.0). Read for technique; no code is taken.
+- Dolt, `dolthub/dolt`, `go/store/prolly`, at its tip on 2026-12-01.
