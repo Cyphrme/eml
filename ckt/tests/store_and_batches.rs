@@ -26,7 +26,10 @@ fn a_dropped_batch_leaves_store_and_tree_untouched() {
     let map = near_capacity(256, 1);
     let (store, mut tree) = built(&ALGS, 1 << 20, &map);
     let (snap, roots, len) = (store.snapshot(), ALGS.map(|a| tree.root(a)), tree.len());
-    let (existing, gone) = (map.keys().nth(3).unwrap().clone(), map.keys().nth(9).unwrap().clone());
+    let (existing, gone) = (
+        map.keys().nth(3).unwrap().clone(),
+        map.keys().nth(9).unwrap().clone(),
+    );
 
     let mut b = tree.batch();
     // The first insert splits the 256-entry group; the rest overwrite and remove.
@@ -47,7 +50,10 @@ fn a_dropped_batch_leaves_store_and_tree_untouched() {
     assert_eq!(store.snapshot(), snap);
     assert_eq!(ALGS.map(|a| tree.root(a)), roots);
     assert_eq!(tree.len(), len);
-    assert_eq!(run(tree.get(&store, &existing)).unwrap(), Some(map[&existing].clone()));
+    assert_eq!(
+        run(tree.get(&store, &existing)).unwrap(),
+        Some(map[&existing].clone())
+    );
 }
 
 /// Property 8, equivalence: applying the batch and reopening from the store
@@ -76,16 +82,38 @@ fn a_batch_from_a_moved_root_is_refused() {
     let mut other = open(&store, config(0), &ALGS);
 
     let (mut b1, mut b2) = (tree.batch(), tree.batch());
-    queue(&mut tree, &store, &mut b1, &[Op::Insert(vec![0, 9, 9, 9], vec![1])]);
-    queue(&mut tree, &store, &mut b2, &[Op::Insert(vec![0, 9, 9, 8], vec![2])]);
+    queue(
+        &mut tree,
+        &store,
+        &mut b1,
+        &[Op::Insert(vec![0, 9, 9, 9], vec![1])],
+    );
+    queue(
+        &mut tree,
+        &store,
+        &mut b2,
+        &[Op::Insert(vec![0, 9, 9, 8], vec![2])],
+    );
     let mut b3 = other.batch();
-    queue(&mut other, &store, &mut b3, &[Op::Insert(vec![0, 9, 9, 7], vec![3])]);
+    queue(
+        &mut other,
+        &store,
+        &mut b3,
+        &[Op::Insert(vec![0, 9, 9, 7], vec![3])],
+    );
 
     store.apply(&b1).unwrap();
     let after_first = store.snapshot();
     assert!(store.apply(&b2).is_err(), "second batch from one root");
-    assert!(store.apply(&b3).is_err(), "another handle's batch from the old root");
-    assert_eq!(store.snapshot(), after_first, "a refused batch writes nothing");
+    assert!(
+        store.apply(&b3).is_err(),
+        "another handle's batch from the old root"
+    );
+    assert_eq!(
+        store.snapshot(),
+        after_first,
+        "a refused batch writes nothing"
+    );
 }
 
 /// Property 8: several changes chained on one unapplied batch equal the same
@@ -143,11 +171,23 @@ fn a_change_touches_only_its_path() {
         let path = before.unwrap_or_else(|| run(tree.path(&store, &fresh[i % 10])).unwrap());
         let allowed = path_keys(&path);
         let bound = path.len() * (1 + F);
-        assert!(reads.len() <= bound, "{op:?}: {} reads > {bound}", reads.len());
-        assert!(reads.iter().all(|r| allowed.contains(r)), "{op:?} read a record off its path");
-        assert!(puts.len() <= bound + 1, "{op:?}: {} puts > {bound} + root", puts.len());
         assert!(
-            puts.iter().all(|k| k == ckt::ROOT_KEY || allowed.contains(k)),
+            reads.len() <= bound,
+            "{op:?}: {} reads > {bound}",
+            reads.len()
+        );
+        assert!(
+            reads.iter().all(|r| allowed.contains(r)),
+            "{op:?} read a record off its path"
+        );
+        assert!(
+            puts.len() <= bound + 1,
+            "{op:?}: {} puts > {bound} + root",
+            puts.len()
+        );
+        assert!(
+            puts.iter()
+                .all(|k| k == ckt::ROOT_KEY || allowed.contains(k)),
             "{op:?} put a record off its path"
         );
         assert_eq!(deletes, 0, "no bucket emptied, nothing deleted");
@@ -167,8 +207,16 @@ fn memory_and_reads_do_not_grow_with_the_tree() {
 
         store.clear_reads();
         let mut tree = open(&store, config(0), &ALGS);
-        assert_eq!(store.reads(), vec![ckt::ROOT_KEY.to_vec()], "n={n}: opening reads the root record only");
-        assert_eq!(ALGS.map(|a| tree.root(a)), roots, "n={n}: roots survive a restart");
+        assert_eq!(
+            store.reads(),
+            vec![ckt::ROOT_KEY.to_vec()],
+            "n={n}: opening reads the root record only"
+        );
+        assert_eq!(
+            ALGS.map(|a| tree.root(a)),
+            roots,
+            "n={n}: roots survive a restart"
+        );
         assert_eq!(tree.len(), n as u64);
 
         let keys: Vec<_> = map.keys().step_by(n / 40).cloned().collect();
@@ -177,7 +225,10 @@ fn memory_and_reads_do_not_grow_with_the_tree() {
             assert!(path.len() <= 3, "n={n}: uniform keys branch at most twice");
             store.clear_reads();
             commit(&mut tree, &store, &[Op::Set(k.clone(), vec![n as u8])]);
-            assert!(store.reads().len() <= path.len() * (1 + F), "n={n}: reads depend on the path, not on n");
+            assert!(
+                store.reads().len() <= path.len() * (1 + F),
+                "n={n}: reads depend on the path, not on n"
+            );
             assert_eq!(tree.cache_size(), 0, "no cache, nothing resident");
         }
 
@@ -187,7 +238,11 @@ fn memory_and_reads_do_not_grow_with_the_tree() {
             if i % 7 == 0 {
                 commit(&mut tree, &store, &[Op::Set(k.clone(), vec![i as u8])]);
             }
-            assert!(tree.cache_size() <= CAP, "n={n}: cache {} over capacity {CAP}", tree.cache_size());
+            assert!(
+                tree.cache_size() <= CAP,
+                "n={n}: cache {} over capacity {CAP}",
+                tree.cache_size()
+            );
         }
     }
 }
@@ -235,8 +290,14 @@ fn the_cache_evicts_the_least_recently_used() {
         run(tree.get(&store, cold)).unwrap();
         run(tree.get(&store, &hot)).unwrap();
     }
-    assert!(store.reads().len() > 300, "cold records were read from the store");
-    assert!(!store.reads().contains(&hot_bucket), "the hot record stayed cached");
+    assert!(
+        store.reads().len() > 300,
+        "cold records were read from the store"
+    );
+    assert!(
+        !store.reads().contains(&hot_bucket),
+        "the hot record stayed cached"
+    );
 }
 
 /// Property 9 and the cache rule: records enter the cache only after the
@@ -265,17 +326,36 @@ fn a_failed_apply_leaves_no_trace_and_a_success_is_cached() {
         drop(b);
         assert_eq!(store.snapshot(), snap, "the failed write changed nothing");
         assert_eq!(ALGS.map(|a| tree.root(a)), roots);
-        assert_eq!(run(tree.get(&store, &key)).unwrap(), Some(model[&key].clone()), "cache holds nothing from the failed batch");
-        assert_matches(&mut open(&store, config(0), &ALGS), &store, &model, &ALGS, 1000);
+        assert_eq!(
+            run(tree.get(&store, &key)).unwrap(),
+            Some(model[&key].clone()),
+            "cache holds nothing from the failed batch"
+        );
+        assert_matches(
+            &mut open(&store, config(0), &ALGS),
+            &store,
+            &model,
+            &ALGS,
+            1000,
+        );
 
         model_apply(&mut model, &op); // retry from the tree's own state
         commit(&mut tree, &store, std::slice::from_ref(&op));
         assert_matches(&mut tree, &store, &model, &ALGS, 1000);
-        assert_matches(&mut open(&store, config(0), &ALGS), &store, &model, &ALGS, 1000);
+        assert_matches(
+            &mut open(&store, config(0), &ALGS),
+            &store,
+            &model,
+            &ALGS,
+            1000,
+        );
         if let Op::Set(k, v) = &op {
             store.clear_reads();
             assert_eq!(run(tree.get(&store, k)).unwrap().as_ref(), Some(v));
-            assert!(store.reads().is_empty(), "the applied batch filled the cache");
+            assert!(
+                store.reads().is_empty(),
+                "the applied batch filled the cache"
+            );
         }
     }
 }
@@ -301,22 +381,42 @@ fn bad_records_are_errors_not_empty_nodes() {
             f(&mut m);
             m
         };
-        damaged.push((format!("garbage {i}"), with(&|m| drop(m.insert(key.clone(), vec![0xFF; 3])))));
-        damaged.push((format!("empty {i}"), with(&|m| drop(m.insert(key.clone(), vec![])))));
-        damaged.push((format!("truncated {i}"), with(&|m| drop(m.insert(key.clone(), v[..v.len() / 2].to_vec())))));
+        damaged.push((
+            format!("garbage {i}"),
+            with(&|m| drop(m.insert(key.clone(), vec![0xFF; 3]))),
+        ));
+        damaged.push((
+            format!("empty {i}"),
+            with(&|m| drop(m.insert(key.clone(), vec![]))),
+        ));
+        damaged.push((
+            format!("truncated {i}"),
+            with(&|m| drop(m.insert(key.clone(), v[..v.len() / 2].to_vec()))),
+        ));
         damaged.push((format!("missing {i}"), with(&|m| drop(m.remove(key)))));
         let other = &shape[(i + 1) % shape.len()];
-        damaged.push((format!("swapped {i}"), with(&|m| drop(m.insert(key.clone(), good[other].clone())))));
+        damaged.push((
+            format!("swapped {i}"),
+            with(&|m| drop(m.insert(key.clone(), good[other].clone()))),
+        ));
     }
     for (what, m) in damaged {
         let s = Store::from_map(m);
-        let Ok(mut t) = run(ckt::Tree::open(&s, config(0), hashers(&ALGS, &Counts::default()))) else {
+        let Ok(mut t) = run(ckt::Tree::open(
+            &s,
+            config(0),
+            hashers(&ALGS, &Counts::default()),
+        )) else {
             continue;
         };
         for (k, v) in &map {
             match run(t.get(&s, k)) {
                 Err(_) => {},
-                Ok(got) => assert_eq!(got.as_ref(), Some(v), "{what}: lookup of {k:02x?} must fail or be right"),
+                Ok(got) => assert_eq!(
+                    got.as_ref(),
+                    Some(v),
+                    "{what}: lookup of {k:02x?} must fail or be right"
+                ),
             }
         }
     }

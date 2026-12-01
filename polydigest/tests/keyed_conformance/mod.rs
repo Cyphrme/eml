@@ -46,7 +46,9 @@ async fn get<S: Storage>(s: &S, k: &[u8]) -> Option<Vec<u8>> {
 }
 
 async fn put<S: Storage>(s: &mut S, k: &[u8], v: &[u8]) {
-    s.apply(&[WriteOp::PutKeyed { key: k, value: v }]).await.expect("put");
+    s.apply(&[WriteOp::PutKeyed { key: k, value: v }])
+        .await
+        .expect("put");
 }
 
 async fn state<S: Storage>(s: &S) -> Vec<Option<Vec<u8>>> {
@@ -60,10 +62,17 @@ async fn state<S: Storage>(s: &S) -> Vec<Option<Vec<u8>>> {
 /// A put is read back byte for byte; a key that is only a prefix or an
 /// extension of a stored key is still absent; a second put replaces.
 pub async fn put_is_read_back<S: Storage>(mut s: S) {
-    assert!(state(&s).await.iter().all(Option::is_none), "a fresh store holds no keyed record");
+    assert!(
+        state(&s).await.iter().all(Option::is_none),
+        "a fresh store holds no keyed record"
+    );
     let big: Vec<u8> = (0..70_000u32).map(|i| (i * 31 % 251) as u8).collect();
     for (i, k) in keys().iter().enumerate() {
-        let v = if i == 0 { big.clone() } else { vec![i as u8, 0, 0xFF] };
+        let v = if i == 0 {
+            big.clone()
+        } else {
+            vec![i as u8, 0, 0xFF]
+        };
         put(&mut s, k, &v).await;
         assert_eq!(get(&s, k).await, Some(v), "key {i}");
     }
@@ -79,12 +88,20 @@ pub async fn delete_removes_only_that_record<S: Storage>(mut s: S) {
     for k in keys() {
         put(&mut s, &k, b"v").await;
     }
-    s.apply(&[WriteOp::DeleteKeyed { key: b"a" }]).await.unwrap();
-    assert_eq!(get(&s, b"a").await, None);
-    assert_eq!(get(&s, b"ab").await.as_deref(), Some(&b"v"[..]));
-    s.apply(&[WriteOp::DeleteKeyed { key: b"ab" }, WriteOp::PutKeyed { key: b"a", value: b"w" }])
+    s.apply(&[WriteOp::DeleteKeyed { key: b"a" }])
         .await
         .unwrap();
+    assert_eq!(get(&s, b"a").await, None);
+    assert_eq!(get(&s, b"ab").await.as_deref(), Some(&b"v"[..]));
+    s.apply(&[
+        WriteOp::DeleteKeyed { key: b"ab" },
+        WriteOp::PutKeyed {
+            key: b"a",
+            value: b"w",
+        },
+    ])
+    .await
+    .unwrap();
     assert_eq!(get(&s, b"ab").await, None);
     assert_eq!(get(&s, b"a").await.as_deref(), Some(&b"w"[..]));
     assert_eq!(get(&s, b"a/b").await.as_deref(), Some(&b"v"[..]));
@@ -95,9 +112,18 @@ pub async fn delete_removes_only_that_record<S: Storage>(mut s: S) {
 pub async fn expect_passes_when_the_record_matches<S: Storage>(mut s: S) {
     put(&mut s, b"root", b"r1").await;
     s.apply(&[
-        WriteOp::ExpectKeyed { key: b"root", value: Some(b"r1") },
-        WriteOp::ExpectKeyed { key: b"absent", value: None },
-        WriteOp::PutKeyed { key: b"root", value: b"r2" },
+        WriteOp::ExpectKeyed {
+            key: b"root",
+            value: Some(b"r1"),
+        },
+        WriteOp::ExpectKeyed {
+            key: b"absent",
+            value: None,
+        },
+        WriteOp::PutKeyed {
+            key: b"root",
+            value: b"r2",
+        },
     ])
     .await
     .unwrap();
@@ -118,9 +144,16 @@ pub async fn failed_expect_changes_nothing<S: Storage>(mut s: S) {
     ];
     for (key, value) in wrong {
         let expect = WriteOp::ExpectKeyed { key, value };
-        let put_new = WriteOp::PutKeyed { key: b"new", value: b"n" };
+        let put_new = WriteOp::PutKeyed {
+            key: b"new",
+            value: b"n",
+        };
         let del = WriteOp::DeleteKeyed { key: b"keep" };
-        let append = WriteOp::AppendLeaf { at: 0, data: b"leaf", nodes: &[] };
+        let append = WriteOp::AppendLeaf {
+            at: 0,
+            data: b"leaf",
+            nodes: &[],
+        };
         for ops in [
             vec![expect, put_new, del],
             vec![put_new, del, expect],
@@ -128,9 +161,17 @@ pub async fn failed_expect_changes_nothing<S: Storage>(mut s: S) {
             vec![expect, append],
         ] {
             assert!(s.apply(&ops).await.is_err(), "{key:02x?} {value:?}");
-            assert_eq!(state(&s).await, before, "a refused apply wrote keyed records");
+            assert_eq!(
+                state(&s).await,
+                before,
+                "a refused apply wrote keyed records"
+            );
             assert_eq!(get(&s, b"new").await, None);
-            assert_eq!((s.len().await.unwrap(), s.append_count().await.unwrap()), (0, 0), "or log state");
+            assert_eq!(
+                (s.len().await.unwrap(), s.append_count().await.unwrap()),
+                (0, 0),
+                "or log state"
+            );
         }
     }
 }
@@ -138,8 +179,15 @@ pub async fn failed_expect_changes_nothing<S: Storage>(mut s: S) {
 /// Keyed and log operations in one `apply` land together, and fail together.
 pub async fn keyed_and_log_operations_are_one_atomic_apply<S: Storage>(mut s: S) {
     s.apply(&[
-        WriteOp::AppendLeaf { at: 0, data: b"leaf0", nodes: &[] },
-        WriteOp::PutKeyed { key: b"k", value: b"v" },
+        WriteOp::AppendLeaf {
+            at: 0,
+            data: b"leaf0",
+            nodes: &[],
+        },
+        WriteOp::PutKeyed {
+            key: b"k",
+            value: b"v",
+        },
     ])
     .await
     .unwrap();
@@ -148,15 +196,28 @@ pub async fn keyed_and_log_operations_are_one_atomic_apply<S: Storage>(mut s: S)
 
     let r = s
         .apply(&[
-            WriteOp::PutKeyed { key: b"k2", value: b"v2" },
+            WriteOp::PutKeyed {
+                key: b"k2",
+                value: b"v2",
+            },
             WriteOp::DeleteKeyed { key: b"k" },
-            WriteOp::AppendLeaf { at: 7, data: b"wrong position", nodes: &[] },
+            WriteOp::AppendLeaf {
+                at: 7,
+                data: b"wrong position",
+                nodes: &[],
+            },
         ])
         .await;
-    assert!(r.is_err(), "an append at the wrong position refuses the whole apply");
+    assert!(
+        r.is_err(),
+        "an append at the wrong position refuses the whole apply"
+    );
     assert_eq!(get(&s, b"k2").await, None);
     assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"v"[..]));
-    assert_eq!((s.len().await.unwrap(), s.append_count().await.unwrap()), (1, 1));
+    assert_eq!(
+        (s.len().await.unwrap(), s.append_count().await.unwrap()),
+        (1, 1)
+    );
 }
 
 /// Keyed records are not log state and log state is not keyed: a put moves
@@ -164,9 +225,18 @@ pub async fn keyed_and_log_operations_are_one_atomic_apply<S: Storage>(mut s: S)
 /// keyed record.
 pub async fn keyed_records_and_log_state_do_not_alias<S: Storage>(mut s: S) {
     put(&mut s, b"k", b"v").await;
-    assert_eq!((s.len().await.unwrap(), s.append_count().await.unwrap()), (0, 0));
+    assert_eq!(
+        (s.len().await.unwrap(), s.append_count().await.unwrap()),
+        (0, 0)
+    );
     assert!(s.load_algorithm_metas().await.unwrap().is_empty());
-    s.apply(&[WriteOp::AppendLeaf { at: 0, data: b"k", nodes: &[] }]).await.unwrap();
+    s.apply(&[WriteOp::AppendLeaf {
+        at: 0,
+        data: b"k",
+        nodes: &[],
+    }])
+    .await
+    .unwrap();
     assert_eq!(get(&s, b"v").await, None);
     assert_eq!(get(&s, b"0").await, None);
     assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"v"[..]));
@@ -174,13 +244,22 @@ pub async fn keyed_records_and_log_state_do_not_alias<S: Storage>(mut s: S) {
 
 /// The three edges the design leaves silent, and write order.
 pub async fn edge_semantics<S: Storage>(mut s: S) {
-    s.apply(&[WriteOp::DeleteKeyed { key: b"absent" }]).await.expect("deleting an absent record");
+    s.apply(&[WriteOp::DeleteKeyed { key: b"absent" }])
+        .await
+        .expect("deleting an absent record");
     assert_eq!(get(&s, b"absent").await, None);
 
     put(&mut s, b"", b"under the empty key").await;
     put(&mut s, b"empty", b"").await;
-    assert_eq!(get(&s, b"").await.as_deref(), Some(&b"under the empty key"[..]));
-    assert_eq!(get(&s, b"empty").await, Some(vec![]), "an empty value is a record, not an absence");
+    assert_eq!(
+        get(&s, b"").await.as_deref(),
+        Some(&b"under the empty key"[..])
+    );
+    assert_eq!(
+        get(&s, b"empty").await,
+        Some(vec![]),
+        "an empty value is a record, not an absence"
+    );
     s.apply(&[WriteOp::DeleteKeyed { key: b"" }]).await.unwrap();
     assert_eq!(get(&s, b"").await, None);
 
@@ -188,27 +267,83 @@ pub async fn edge_semantics<S: Storage>(mut s: S) {
     // whatever the call writes.
     put(&mut s, b"k", b"old").await;
     s.apply(&[
-        WriteOp::PutKeyed { key: b"k", value: b"new" },
-        WriteOp::ExpectKeyed { key: b"k", value: Some(b"old") },
-        WriteOp::PutKeyed { key: b"fresh", value: b"f" },
-        WriteOp::ExpectKeyed { key: b"fresh", value: None },
+        WriteOp::PutKeyed {
+            key: b"k",
+            value: b"new",
+        },
+        WriteOp::ExpectKeyed {
+            key: b"k",
+            value: Some(b"old"),
+        },
+        WriteOp::PutKeyed {
+            key: b"fresh",
+            value: b"f",
+        },
+        WriteOp::ExpectKeyed {
+            key: b"fresh",
+            value: None,
+        },
     ])
     .await
     .expect("expectations see the store before the call");
     assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"new"[..]));
     let r = s
-        .apply(&[WriteOp::PutKeyed { key: b"k", value: b"newer" }, WriteOp::ExpectKeyed { key: b"k", value: Some(b"new!") }])
+        .apply(&[
+            WriteOp::PutKeyed {
+                key: b"k",
+                value: b"newer",
+            },
+            WriteOp::ExpectKeyed {
+                key: b"k",
+                value: Some(b"new!"),
+            },
+        ])
         .await;
     assert!(r.is_err());
     assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"new"[..]));
 
     // Later operations win.
-    s.apply(&[WriteOp::PutKeyed { key: b"w", value: b"1" }, WriteOp::DeleteKeyed { key: b"w" }]).await.unwrap();
+    s.apply(&[
+        WriteOp::PutKeyed {
+            key: b"w",
+            value: b"1",
+        },
+        WriteOp::DeleteKeyed { key: b"w" },
+    ])
+    .await
+    .unwrap();
     assert_eq!(get(&s, b"w").await, None, "put then delete");
-    s.apply(&[WriteOp::DeleteKeyed { key: b"k" }, WriteOp::PutKeyed { key: b"k", value: b"again" }]).await.unwrap();
-    assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"again"[..]), "delete then put");
-    s.apply(&[WriteOp::PutKeyed { key: b"k", value: b"1" }, WriteOp::PutKeyed { key: b"k", value: b"2" }]).await.unwrap();
-    assert_eq!(get(&s, b"k").await.as_deref(), Some(&b"2"[..]), "put then put");
+    s.apply(&[
+        WriteOp::DeleteKeyed { key: b"k" },
+        WriteOp::PutKeyed {
+            key: b"k",
+            value: b"again",
+        },
+    ])
+    .await
+    .unwrap();
+    assert_eq!(
+        get(&s, b"k").await.as_deref(),
+        Some(&b"again"[..]),
+        "delete then put"
+    );
+    s.apply(&[
+        WriteOp::PutKeyed {
+            key: b"k",
+            value: b"1",
+        },
+        WriteOp::PutKeyed {
+            key: b"k",
+            value: b"2",
+        },
+    ])
+    .await
+    .unwrap();
+    assert_eq!(
+        get(&s, b"k").await.as_deref(),
+        Some(&b"2"[..]),
+        "put then put"
+    );
 }
 
 /// Differential: random batches of puts, deletes and expectations (a leading
@@ -218,7 +353,11 @@ pub async fn edge_semantics<S: Storage>(mut s: S) {
 pub fn agrees_with_a_model<S: Storage, G>(fresh: impl Fn() -> (S, G)) {
     let step = (0u8..3, 0usize..6, any::<u8>(), any::<bool>());
     let script = prop::collection::vec(prop::collection::vec(step, 1..4), 1..9);
-    let mut runner = TestRunner::new(Config { cases: 12, failure_persistence: None, ..Config::default() });
+    let mut runner = TestRunner::new(Config {
+        cases: 12,
+        failure_persistence: None,
+        ..Config::default()
+    });
     runner
         .run(&script, |batches| {
             let (mut s, _guard) = fresh();
@@ -235,17 +374,31 @@ pub fn agrees_with_a_model<S: Storage, G>(fresh: impl Fn() -> (S, G)) {
                         (0, _) => writes.push((k, Some(vec![v, v]))),
                         (1, Some(_)) => writes.push((k, None)),
                         (1, None) => writes.push((k, Some(vec![v]))),
-                        _ => expects.push((k, if holds { model[k].clone() } else { Some(vec![v, 0, 1, 2]) }, holds)),
+                        _ => expects.push((
+                            k,
+                            if holds {
+                                model[k].clone()
+                            } else {
+                                Some(vec![v, 0, 1, 2])
+                            },
+                            holds,
+                        )),
                     }
                 }
                 let ok = expects.iter().all(|(k, want, _)| *want == model[*k]);
                 let mut ops = vec![];
                 for (k, want, _) in &expects {
-                    ops.push(WriteOp::ExpectKeyed { key: &universe[*k], value: want.as_deref() });
+                    ops.push(WriteOp::ExpectKeyed {
+                        key: &universe[*k],
+                        value: want.as_deref(),
+                    });
                 }
                 for (k, v) in &writes {
                     ops.push(match v {
-                        Some(v) => WriteOp::PutKeyed { key: &universe[*k], value: v },
+                        Some(v) => WriteOp::PutKeyed {
+                            key: &universe[*k],
+                            value: v,
+                        },
                         None => WriteOp::DeleteKeyed { key: &universe[*k] },
                     });
                 }

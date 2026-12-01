@@ -32,9 +32,16 @@ fn keyed_records_survive_a_reopen() {
     let mut s = GitStorage::new(repo.clone(), STAGING, 2).unwrap();
     run(async {
         for (i, k) in keys().iter().enumerate() {
-            s.apply(&[WriteOp::PutKeyed { key: k, value: &[i as u8] }]).await.unwrap();
+            s.apply(&[WriteOp::PutKeyed {
+                key: k,
+                value: &[i as u8],
+            }])
+            .await
+            .unwrap();
         }
-        s.apply(&[WriteOp::DeleteKeyed { key: b"a" }]).await.unwrap();
+        s.apply(&[WriteOp::DeleteKeyed { key: b"a" }])
+            .await
+            .unwrap();
     });
     drop(s);
     let s = GitStorage::new(repo, STAGING, 2).unwrap();
@@ -82,7 +89,10 @@ fn the_stored_tree_depends_on_the_records_alone() {
         vec![put(b"a", b"2"), put(b"a/b", b"1"), put(b"ab", b"3")],
         vec![del(b"ab")],
     ]);
-    let overwritten = tip(vec![vec![put(b"a", b"x"), put(b"a/b", b"1")], vec![put(b"a", b"2")]]);
+    let overwritten = tip(vec![
+        vec![put(b"a", b"x"), put(b"a/b", b"1")],
+        vec![put(b"a", b"2")],
+    ]);
     assert_eq!(direct, reordered);
     assert_eq!(direct, via_a_third);
     assert_eq!(direct, overwritten);

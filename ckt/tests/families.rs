@@ -60,7 +60,8 @@ proptest! {
             match kind {
                 0 if !live.contains_key(&alg) => {
                     let c = Counts::default();
-                    run(tree.add_family(&store, &mut Recorder::new(&store), alg, hasher(alg, &c))).unwrap();
+                    let mut sink = Recorder::new(&store);
+                    run(tree.add_family(&store, &mut sink, alg, hasher(alg, &c))).unwrap();
                     live.insert(alg, c);
                 },
                 1 if live.contains_key(&alg) => {
@@ -96,7 +97,9 @@ proptest! {
             prop_assert_eq!(c.get(), at, "a removed family's hasher is never called again");
         }
         let (fresh_store, mut fresh) = built(&algs, 0, &model);
-        prop_assert_eq!(run(tree.node_prefixes(&store)).unwrap(), run(fresh.node_prefixes(&fresh_store)).unwrap());
+        let mine = run(tree.node_prefixes(&store));
+        let theirs = run(fresh.node_prefixes(&fresh_store));
+        prop_assert_eq!(mine.unwrap(), theirs.unwrap());
         prop_assert_eq!(store.canonical(), fresh_store.canonical());
     }
 }

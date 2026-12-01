@@ -72,7 +72,8 @@ proptest! {
         prefix in prop::collection::vec(any::<u8>(), 1..60),
     ) {
         let (_, plain) = built(&ALGS, 0, &m);
-        let moved: Map = m.iter().map(|(k, v)| ([prefix.clone(), k.clone()].concat(), v.clone())).collect();
+        let prepend = |k: &Vec<u8>| [prefix.clone(), k.clone()].concat();
+        let moved: Map = m.iter().map(|(k, v)| (prepend(k), v.clone())).collect();
         let (_, prefixed) = built(&ALGS, 0, &moved);
         for a in ALGS {
             prop_assert_eq!(plain.root(a), prefixed.root(a));
@@ -95,7 +96,8 @@ proptest! {
         let rot = if keys.is_empty() { 0 } else { order.index(keys.len()) };
         keys.rotate_left(rot);
         keys.reverse();
-        let decoys: Vec<Vec<u8>> = (0..40u8).map(|i| vec![0, 255, i, 9]).filter(|d| !m.contains_key(d)).collect();
+        let decoy = |i: u8| vec![0, 255, i, 9];
+        let decoys: Vec<Vec<u8>> = (0..40u8).map(decoy).filter(|d| !m.contains_key(d)).collect();
         let mut ops: Vec<Op> = vec![];
         for (i, k) in keys.iter().enumerate() {
             ops.push(Op::Insert(k.clone(), vec![0xEE; 3]));
@@ -115,7 +117,8 @@ proptest! {
             prop_assert_eq!(tree.root(a), t_ref.root(a));
             prop_assert_eq!(tree.root(a), reference_root(a, &m));
         }
-        prop_assert_eq!(run(tree.node_prefixes(&store)).unwrap(), run(t_ref.node_prefixes(&s_ref)).unwrap());
+        let (mine, theirs) = (run(tree.node_prefixes(&store)), run(t_ref.node_prefixes(&s_ref)));
+        prop_assert_eq!(mine.unwrap(), theirs.unwrap());
         prop_assert_eq!(store.canonical(), s_ref.canonical());
     }
 
@@ -135,7 +138,10 @@ proptest! {
             let op = match kind {
                 0 if !model.contains_key(&key) => Op::Insert(key, vec![v]),
                 1 => Op::Set(key, vec![v]),
-                _ => Op::Remove(model.keys().nth(usize::from(x) * 7 % model.len()).cloned().unwrap()),
+                _ => {
+                    let at = usize::from(x) * 7 % model.len();
+                    Op::Remove(model.keys().nth(at).cloned().unwrap())
+                },
             };
             model_apply(&mut model, &op);
             commit(&mut tree, &store, &[op]);
