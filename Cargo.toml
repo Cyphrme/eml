@@ -6,6 +6,7 @@ members = [
     "cml",
     "eml",
     "cmt",
+    "ckt",
     "emt",
     "storage-fjall",
     "storage-git",
@@ -16,3 +17,8 @@ members = [
 authors = ["Timothy DeHerrera <tim@nrdxp.dev>"]
 keywords = ["merkle", "proof", "log", "tree", "cryptography"]
 categories = ["algorithms", "cryptography", "data-structures"]
+
+# The keyed-tree suites hash tens of thousands of entries per test; an
+# unoptimised sha2 makes them take minutes in a debug build.
+[profile.dev.package.sha2]
+opt-level = 3
