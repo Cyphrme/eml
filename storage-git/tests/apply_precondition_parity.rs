@@ -489,3 +489,43 @@ fn resume_unregistered_algorithm_is_rejected_on_both_backends() {
         assert!(git_result.is_err(), "GitStorage: {git_result:?}");
     });
 }
+
+// ============================================================================
+// 5. NODE HEIGHT BEYOND THE LAYOUT'S TWO HEX DIGITS
+// ============================================================================
+
+/// A node height needing a third hex digit has no path in the layout. `apply`
+/// must refuse it as a typed `InvalidOperation` (it used to panic in an
+/// assertion), leave the store untouched, and a read at that height must
+/// report absence rather than panic. Real nodes never get here: a perfect
+/// subtree of arity >= 2 over a `u64` log is at most height 63.
+#[test]
+fn a_node_height_over_255_is_rejected_not_a_panic() {
+    smol::block_on(async {
+        let (_dir, repo) = init_repo(HashKind::Sha1);
+        let mut storage =
+            GitStorage::new(repo, "refs/eml/storage/apply-parity/height/staging", 2).unwrap();
+        let tip_before = storage.tip_tree();
+
+        let hash = [0u8; 32];
+        let err = storage
+            .apply(&[WriteOp::AppendSubtree {
+                at: 0,
+                nodes: &[polydigest::NodeWrite {
+                    alg_id: 0,
+                    left: 0,
+                    height: 256,
+                    hash: &hash,
+                }],
+            }])
+            .await
+            .expect_err("a height over 255 has no path in the layout");
+        assert!(
+            matches!(err, storage_git::GitStorageError::InvalidOperation(_)),
+            "{err:?}"
+        );
+        assert_eq!(storage.tip_tree(), tip_before);
+        assert_eq!(storage.append_count().await.unwrap(), 0);
+        assert_eq!(storage.get_node(0, 0, 256).await.unwrap(), None);
+    });
+}

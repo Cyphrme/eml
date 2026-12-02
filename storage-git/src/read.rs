@@ -49,7 +49,11 @@ pub(crate) fn get_node(
     let Some(n) = gitutil::find_entry(repo, tree_id, TOP_LEVEL_NODES)? else {
         return Ok(None);
     };
-    let mut segments = vec![hex16(alg_id), hex2(u64::from(height))];
+    // `apply` refuses a node taller than 255, so none is stored there.
+    let Ok(height) = u8::try_from(height) else {
+        return Ok(None);
+    };
+    let mut segments = vec![hex16(alg_id), hex2(height)];
     segments.extend(trimmed_key_segments(left));
     match gitutil::resolve_at_path(repo, n, &segments)? {
         Some(id) => Ok(Some(gitutil::read_blob(repo, id)?)),
