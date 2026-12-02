@@ -18,6 +18,8 @@ categories.workspace = true
 # append-only per-algorithm engine).
 spine = { version = "0.1.1", path = "../spine", package = "merkle-spine" }
 cml = { version = "0.1.1", path = "../cml", package = "canonical-ml" }
+# The keyed tree whose store seam `Namespaced` adapts a `Storage` to.
+ckt = { version = "0.1", path = "../ckt", package = "canonical-kt" }
 
 [dev-dependencies]
 sha2 = "0.10"
