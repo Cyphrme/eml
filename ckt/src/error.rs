@@ -11,6 +11,12 @@ pub enum Error<E> {
         /// The repeated key.
         key: Vec<u8>,
     },
+    /// Entries handed over as ascending are not: this key is below the one
+    /// before it. Repeated keys are [`Error::DuplicateKey`].
+    Unsorted {
+        /// The out-of-order key.
+        key: Vec<u8>,
+    },
     /// The key is longer than [`crate::MAX_KEY_LEN`].
     KeyTooLong {
         /// The refused key's length.
@@ -57,6 +63,7 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DuplicateKey { key } => write!(f, "key {key:02x?} is already in the tree"),
+            Self::Unsorted { key } => write!(f, "key {key:02x?} is below the key before it"),
             Self::KeyTooLong { len } => {
                 write!(f, "key of {len} bytes exceeds {} bytes", crate::MAX_KEY_LEN)
             },

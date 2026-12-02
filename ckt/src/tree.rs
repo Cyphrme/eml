@@ -17,6 +17,7 @@ use crate::codec::{
     encode_list, shape_key,
 };
 use crate::error::Error;
+use crate::fold::{check, split};
 use crate::{BUCKET_CAPACITY, MAX_KEY_LEN, ROOT_KEY};
 
 type Out<T, R> = Result<T, Error<<R as KeyedReader>::Error>>;
@@ -502,27 +503,50 @@ impl Tree {
     /// Replace the tree held in `store` with the one `entries` define, in
     /// ascending key order: afterwards the store holds exactly the records
     /// of a tree built from `entries` alone, and no record of what was there
-    /// before. The old tree stays the tree until the closing write of the
-    /// root record. Families stay as they are.
+    /// before. The whole change is computed first and written as one atomic
+    /// batch through `store` (one handle: it is read and written), so a
+    /// failure, or a root record that moved, leaves the store byte for byte
+    /// as it was and the old tree whole. Families stay as they are. The
+    /// batch holds every record of both trees, so memory is the size of the
+    /// tree.
     ///
     /// # Errors
     ///
-    /// [`Error::Store`], [`Error::Corrupt`], [`Error::KeyTooLong`].
-    pub async fn rebuild<R, S, I, K, V>(
-        &mut self,
-        store: &R,
-        sink: &mut S,
-        entries: I,
-    ) -> Out<(), R>
+    /// [`Error::Store`], [`Error::Corrupt`]; [`Error::KeyTooLong`],
+    /// [`Error::PayloadTooLong`], [`Error::DuplicateKey`] and
+    /// [`Error::Unsorted`] as for [`crate::fold`], with nothing written.
+    pub async fn rebuild<S, I, K, V>(&mut self, store: &mut S, entries: I) -> Out<(), S>
     where
-        R: KeyedReader,
-        S: BatchSink<Error = R::Error>,
+        S: KeyedReader + BatchSink<Error = <S as KeyedReader>::Error>,
         I: IntoIterator<Item = (K, V)>,
         K: AsRef<[u8]>,
         V: AsRef<[u8]>,
     {
-        let _ = (store, sink, entries);
-        Err(corrupt(vec![], "rebuild is not implemented"))
+        let entries: Vec<(K, V)> = entries.into_iter().collect();
+        check(&entries)?;
+        let mut b = self.batch();
+        let mut stack = self.start();
+        while let Some(p) = stack.pop() {
+            if let Shape::Interior { kids, .. } = walk_shape(&*store, &p).await? {
+                stack.extend(kids.into_iter().rev().map(|k| k.prefix));
+            }
+            self.drop_node(&mut b, &p);
+        }
+        // A record the new tree also holds is put after its delete, which
+        // cancels the delete.
+        let top = (!entries.is_empty()).then(|| self.build_group(&mut b, &[], &entries));
+        b.root.count = top.as_ref().map_or(0, |r| r.count);
+        b.root.prefix = top.as_ref().map_or_else(Vec::new, |r| r.prefix.clone());
+        b.root.digests = top.map_or_else(Vec::new, |r| r.digests);
+        b.put_root();
+        let root = b.root.clone();
+        let current = b.current().map(<[u8]>::to_vec);
+        store.write(b).await.map_err(Error::Store)?;
+        // Records of the old tree may be cached; the new tree's reload.
+        self.cache = Cache::new(self.cfg.cache_bytes);
+        self.root = root;
+        self.root_bytes = current;
+        Ok(())
     }
 
     /// Remove family `alg`: one atomic write takes it out of the root record,
@@ -787,6 +811,35 @@ impl Tree {
             })
             .collect();
         self.interior(b, &q, own, kids)
+    }
+
+    /// The node the definition gives an ascending `group` stored at `group`'s
+    /// prefix, and every node below it, written into `b`.
+    fn build_group<K: AsRef<[u8]>, V: AsRef<[u8]>>(
+        &self,
+        b: &mut Batch,
+        at: &[u8],
+        group: &[(K, V)],
+    ) -> Ref {
+        if group.len() <= BUCKET_CAPACITY {
+            let entries: Entries = group
+                .iter()
+                .map(|(k, v)| (k.as_ref().to_vec(), v.as_ref().to_vec()))
+                .collect();
+            let lists = self.leaf_lists(&entries);
+            return self.put_node(b, at, &Shape::Bucket(entries), &lists);
+        }
+        let s = split(group);
+        let q = group
+            .first()
+            .and_then(|(k, _)| k.as_ref().get(..s.shared))
+            .unwrap_or_default();
+        let kids = s
+            .kids
+            .iter()
+            .map(|&(d, g)| (d, self.build_group(b, &[q, &[d]].concat(), g)))
+            .collect();
+        self.interior(b, q, s.own.map(|v| v.as_ref().to_vec()), kids)
     }
 
     /// `key` does not begin with `old`'s prefix, so the group's keys now

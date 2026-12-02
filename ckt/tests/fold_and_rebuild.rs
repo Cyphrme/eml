@@ -75,9 +75,9 @@ fn rebuild_equals_a_fresh_build_from_any_prior_state() {
         .run(&(maps(), maps()), |(old, new)| {
             let (store, mut tree) = built(&ALGS, 0, &old);
             let mut sink = Recorder::new(&store);
-            run(tree.rebuild(&store, &mut sink, entries(&new))).expect("rebuild");
+            run(tree.rebuild(&mut sink, entries(&new))).expect("rebuild");
 
-            let (fresh, mut fresh_tree) = built(&ALGS, 0, &new);
+            let (fresh, fresh_tree) = built(&ALGS, 0, &new);
             prop_assert_eq!(store.canonical(), fresh.canonical());
             assert_matches(&mut tree, &store, &new, &ALGS, 50);
             let mut reopened = open(&store, config(0), &ALGS);
@@ -88,31 +88,69 @@ fn rebuild_equals_a_fresh_build_from_any_prior_state() {
         .unwrap();
 }
 
-/// A write that fails mid-rebuild leaves the old tree the tree (its root
-/// record, and the handle's roots, are the old ones), and rebuilding again
-/// then gives the fresh build. Whichever write fails, including none.
+/// A rebuild is one atomic write. When it fails, the store is byte for byte
+/// what it was (not one record of the old tree overwritten or deleted), the
+/// old tree is fully readable through the unchanged handle and through a
+/// freshly opened one, and rebuilding again then gives the fresh build.
+/// Whichever write fails, including none: only the first write exists.
 #[test]
-fn a_failed_rebuild_leaves_the_old_tree_and_can_be_retried() {
+fn a_failed_rebuild_leaves_the_old_tree_whole_and_can_be_retried() {
     let (old, new) = (map_of(uniform_keys(300, 1)), map_of(uniform_keys(700, 2)));
-    for fail_at in 0..4 {
+    for fail_at in 0..2 {
         let (store, mut tree) = built(&ALGS, 0, &old);
-        let old_root_record = store.snapshot().get(ckt::ROOT_KEY).cloned();
+        let before = store.snapshot();
         let old_roots = ALGS.map(|a| tree.root(a));
 
         let mut sink = Recorder::new(&store);
         sink.fail_at = Some(fail_at);
-        if run(tree.rebuild(&store, &mut sink, entries(&new))).is_err() {
-            assert_eq!(
-                store.snapshot().get(ckt::ROOT_KEY).cloned(),
-                old_root_record,
-                "write {fail_at}: root record moved"
-            );
+        let failed = run(tree.rebuild(&mut sink, entries(&new))).is_err();
+        assert_eq!(failed, fail_at == 0, "write {fail_at}");
+        assert_eq!(sink.seen.len(), 1, "write {fail_at}: not one write");
+        if failed {
+            assert_eq!(store.snapshot(), before, "write {fail_at}: store moved");
             assert_eq!(ALGS.map(|a| tree.root(a)), old_roots, "write {fail_at}");
+            assert_matches(&mut tree, &store, &old, &ALGS, 300);
+            let mut reopened = open(&store, config(0), &ALGS);
+            assert_matches(&mut reopened, &store, &old, &ALGS, 300);
             let mut retry = Recorder::new(&store);
-            run(tree.rebuild(&store, &mut retry, entries(&new))).expect("retry");
+            run(tree.rebuild(&mut retry, entries(&new))).expect("retry");
         }
         let (fresh, _) = built(&ALGS, 0, &new);
         assert_eq!(store.canonical(), fresh.canonical(), "write {fail_at}");
         assert_matches(&mut tree, &store, &new, &ALGS, 50);
     }
+}
+
+/// Entries that are not strictly ascending are refused with a typed error,
+/// never sorted or deduplicated, and a refused rebuild writes nothing.
+#[test]
+fn unsorted_or_repeated_entries_are_refused() {
+    let hs = hashers(&ALGS, &Counts::default());
+    let e = |ks: &[&[u8]]| -> Vec<(Vec<u8>, Vec<u8>)> {
+        ks.iter().map(|k| (k.to_vec(), b"v".to_vec())).collect()
+    };
+    let unsorted = e(&[b"a", b"c", b"b"]);
+    let repeated = e(&[b"a", b"b", b"b"]);
+    assert!(matches!(
+        ckt::fold(unsorted.clone(), &hs),
+        Err(ckt::Error::Unsorted { key }) if key == b"b"
+    ));
+    assert!(matches!(
+        ckt::fold(repeated.clone(), &hs),
+        Err(ckt::Error::DuplicateKey { key }) if key == b"b"
+    ));
+
+    let (store, mut tree) = built(&ALGS, 0, &map_of(uniform_keys(10, 1)));
+    let before = store.snapshot();
+    let mut sink = Recorder::new(&store);
+    assert!(matches!(
+        run(tree.rebuild(&mut sink, unsorted)),
+        Err(ckt::Error::Unsorted { .. })
+    ));
+    assert!(matches!(
+        run(tree.rebuild(&mut sink, repeated)),
+        Err(ckt::Error::DuplicateKey { .. })
+    ));
+    assert!(sink.seen.is_empty(), "a refused rebuild wrote");
+    assert_eq!(store.snapshot(), before);
 }

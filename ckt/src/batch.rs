@@ -131,6 +131,11 @@ impl Batch {
         self.put(ROOT_KEY.to_vec(), bytes);
     }
 
+    /// The root record as this batch leaves it, encoded.
+    pub(crate) fn current(&self) -> Option<&[u8]> {
+        self.current.as_deref()
+    }
+
     pub(crate) fn into_parts(self) -> Parts {
         Parts {
             puts: self.puts,
