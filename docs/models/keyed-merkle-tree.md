@@ -701,7 +701,7 @@ a keyed tree; this is recorded so the choice is visible.
 ### What followed in this repository
 
 - The storage trait and its three backends gained keyed records, with the
-  fault-injection and conformance tests extended to them.
+  conformance suite extended to them (see property 10's evaluator).
 - A new crate, `canonical-kt`, holds the tree, written against the
   evaluators above.
 - `polydigest`'s mutable wrapper and `emt` were removed, not rebuilt on
