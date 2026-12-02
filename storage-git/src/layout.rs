@@ -62,8 +62,10 @@ pub fn parse_hex16(name: &str) -> Option<u64> {
 #[must_use]
 pub fn trimmed_key_segments(key: u64) -> Vec<String> {
     let be = key.to_be_bytes();
-    let first_nonzero = be.iter().position(|&b| b != 0).unwrap_or(7);
-    let sig = &be[first_nonzero..];
+    let mut sig: Vec<u8> = be.into_iter().skip_while(|&b| b == 0).collect();
+    if sig.is_empty() {
+        sig.push(0);
+    }
     let mut segs = Vec::with_capacity(sig.len() + 1);
     segs.push(sig.len().to_string());
     segs.extend(sig.iter().map(|b| format!("{b:02x}")));
