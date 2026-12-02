@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [canonical-kt 0.3.0, polydigest 0.4.0, polydigest-storage-fjall 0.5.0, eml 0.14.0] - 2026-12-02
+
+The `polydigest` and `eml` error enum gains a variant, and
+`polydigest-storage-fjall` implements the new `polydigest` `Storage`, so
+each takes a pre-1.0 minor bump; `eml` re-exports `LogError` as `Error`.
+
 ### Changed
 
 - `canonical-kt`: **Breaking:** `Error` gains the variant `Unsorted`, so an
