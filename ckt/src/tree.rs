@@ -409,25 +409,24 @@ impl Tree {
     }
 
     /// Register family `alg`: write its digest records for every node through
-    /// `sink`, in batches of at most [`Config::family_batch_records`], then
-    /// list it in the root record in one last atomic write. Until that write
-    /// the family does not exist, so a failure leaves records no root record
+    /// `store`, which is read and written and so is one handle (a reader and
+    /// a sink over the same store cannot both be held), in batches of at most
+    /// [`Config::family_batch_records`], then list it in the root record in one last atomic write.
+    /// Until that write the family does not exist, so a failure leaves records no root record
     /// names, which registering again overwrites. The walk reads the store
     /// directly and leaves the cache alone.
     ///
     /// # Errors
     ///
     /// [`Error::DuplicateFamily`], [`Error::Store`], [`Error::Corrupt`].
-    pub async fn add_family<R, S>(
+    pub async fn add_family<S>(
         &mut self,
-        store: &R,
-        sink: &mut S,
+        store: &mut S,
         alg: u64,
         hasher: Box<dyn Hasher>,
-    ) -> Out<(), R>
+    ) -> Out<(), S>
     where
-        R: KeyedReader,
-        S: BatchSink<Error = R::Error>,
+        S: KeyedReader + BatchSink<Error = <S as KeyedReader>::Error>,
     {
         if self.root.algs.contains(&alg) {
             return Err(Error::DuplicateFamily { alg });
@@ -446,11 +445,11 @@ impl Tree {
         let mut finished: Option<Vec<u8>> = None;
         loop {
             if let Some(p) = enter.take() {
-                match walk_shape(store, &p).await? {
+                match walk_shape(&*store, &p).await? {
                     Shape::Bucket(entries) => {
                         let list: Vec<_> = entries.iter().map(|(_, v)| h.leaf(v)).collect();
                         finished = Some(fold(h, &list));
-                        self.stage(sink, &mut pending, digest_key(alg, &p), encode_list(&list))
+                        self.stage(store, &mut pending, digest_key(alg, &p), encode_list(&list))
                             .await?;
                     },
                     Shape::Interior { own, kids } => stack.push(Open {
@@ -474,14 +473,14 @@ impl Tree {
                     let done = stack.pop().map(|o| (o.prefix, o.digests));
                     if let Some((p, list)) = done {
                         finished = Some(fold(h, &list));
-                        self.stage(sink, &mut pending, digest_key(alg, &p), encode_list(&list))
+                        self.stage(store, &mut pending, digest_key(alg, &p), encode_list(&list))
                             .await?;
                     }
                 },
             }
         }
         if !pending.puts().is_empty() {
-            sink.write(pending).await.map_err(Error::Store)?;
+            store.write(pending).await.map_err(Error::Store)?;
         }
 
         let at = self.root.algs.partition_point(|&a| a < alg);
@@ -493,7 +492,7 @@ impl Tree {
         let mut closing = Batch::new(self.root_bytes.clone(), root);
         closing.put_root();
         let Parts { current, root, .. } = closing.clone().into_parts();
-        sink.write(closing).await.map_err(Error::Store)?;
+        store.write(closing).await.map_err(Error::Store)?;
         self.fams.insert(at, hasher);
         self.root = root;
         self.root_bytes = current;
@@ -501,17 +500,17 @@ impl Tree {
     }
 
     /// Remove family `alg`: one atomic write takes it out of the root record,
-    /// then its digest records are deleted through `sink` in batches of at
+    /// then its digest records are deleted through `store`, one handle for
+    /// reading and writing, in batches of at
     /// most [`Config::family_batch_records`]. A failure after the first write
     /// leaves records no root record names. The walk reads the store directly.
     ///
     /// # Errors
     ///
     /// [`Error::UnknownFamily`], [`Error::Store`], [`Error::Corrupt`].
-    pub async fn remove_family<R, S>(&mut self, store: &R, sink: &mut S, alg: u64) -> Out<(), R>
+    pub async fn remove_family<S>(&mut self, store: &mut S, alg: u64) -> Out<(), S>
     where
-        R: KeyedReader,
-        S: BatchSink<Error = R::Error>,
+        S: KeyedReader + BatchSink<Error = <S as KeyedReader>::Error>,
     {
         let at = self
             .root
@@ -525,7 +524,7 @@ impl Tree {
         let mut closing = Batch::new(self.root_bytes.clone(), root);
         closing.put_root();
         let Parts { current, root, .. } = closing.clone().into_parts();
-        sink.write(closing).await.map_err(Error::Store)?;
+        store.write(closing).await.map_err(Error::Store)?;
         remove_at(&mut self.fams, at);
         self.root = root;
         self.root_bytes = current;
@@ -534,18 +533,19 @@ impl Tree {
         let mut pending = self.batch();
         let mut stack = self.start();
         while let Some(p) = stack.pop() {
-            if let Shape::Interior { kids, .. } = walk_shape(store, &p).await? {
+            if let Shape::Interior { kids, .. } = walk_shape(&*store, &p).await? {
                 stack.extend(kids.into_iter().rev().map(|k| k.prefix));
             }
             pending.delete(digest_key(alg, &p));
             if pending.deletes().len() >= self.cfg.family_batch_records.max(1) {
-                sink.write(std::mem::replace(&mut pending, self.batch()))
+                store
+                    .write(std::mem::replace(&mut pending, self.batch()))
                     .await
                     .map_err(Error::Store)?;
             }
         }
         if !pending.deletes().is_empty() {
-            sink.write(pending).await.map_err(Error::Store)?;
+            store.write(pending).await.map_err(Error::Store)?;
         }
         Ok(())
     }
