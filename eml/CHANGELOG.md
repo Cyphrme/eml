@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `canonical-kt`: **Breaking:** `Error` gains the variant `Unsorted`, so an
   exhaustive `match` on it needs a new arm.
+- `polydigest`: **Breaking:** `LogError` gains the variant
+  `DuplicateNamespace`, returned by `commit_with` for two batches under one
+  namespace, so an exhaustive `match` on it needs a new arm.
 
 ### Added
 
