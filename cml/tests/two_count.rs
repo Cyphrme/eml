@@ -81,7 +81,7 @@ fn member_root_of_same_value_run_is_the_single_value() {
         let run = vec![d.clone(); width];
         let view = carry_run(&run, arity);
         assert_eq!(
-            compute_root(&view, arity as usize),
+            compute_root(&view, cml::Arity::new(arity).expect("valid arity")),
             d,
             "a same-value run of width {width} must reduce to the single value"
         );
@@ -89,8 +89,14 @@ fn member_root_of_same_value_run_is_the_single_value() {
 
     // Two fully-collapsing runs of different width share a byte-identical member
     // root: the structural count is genuinely reduced, not merely small.
-    let root_two = compute_root(&carry_run(&vec![d.clone(); 2], arity), arity as usize);
-    let root_eight = compute_root(&carry_run(&vec![d.clone(); 8], arity), arity as usize);
+    let root_two = compute_root(
+        &carry_run(&vec![d.clone(); 2], arity),
+        cml::Arity::new(arity).expect("valid arity"),
+    );
+    let root_eight = compute_root(
+        &carry_run(&vec![d.clone(); 8], arity),
+        cml::Arity::new(arity).expect("valid arity"),
+    );
     assert_eq!(
         root_two, root_eight,
         "the CML member root must not encode pre-collapse multiplicity"
@@ -110,7 +116,7 @@ fn member_root_of_distinct_values_hashes_not_collapses() {
     let b = hasher.leaf(b"b");
 
     let view = carry_run(&[a.clone(), b.clone()], arity);
-    let root = compute_root(&view, arity as usize);
+    let root = compute_root(&view, cml::Arity::new(arity).expect("valid arity"));
 
     assert_eq!(root, hasher.node(&[&a, &b]));
     assert_ne!(root, a);
@@ -132,9 +138,33 @@ fn member_root_of_null_run_is_null_no_count_tracked() {
         let run = vec![null.clone(); width];
         let view = carry_run(&run, arity);
         assert_eq!(
-            compute_root(&view, arity as usize),
+            compute_root(&view, cml::Arity::new(arity).expect("valid arity")),
             null,
             "an all-null run of width {width} reduces to null at the CML layer"
+        );
+    }
+}
+
+/// **An out-of-range arity is a typed error at the engine boundary, never a
+/// panic or a non-terminating fold.** Arities 0 and 1 (and above 256) cannot
+/// name a frontier carry; `carry` reports `Corrupted` before touching the view.
+#[test]
+fn carry_rejects_an_out_of_range_arity_with_a_typed_error() {
+    for arity in [0u64, 1, 257, u64::MAX] {
+        let mut view = fresh_view();
+        let mut sink: Vec<(u64, u64, u32, Vec<u8>)> = Vec::new();
+        let err = carry::<std::convert::Infallible>(
+            &mut view,
+            7,
+            Sha256Hasher.leaf(b"x"),
+            0,
+            arity,
+            &mut sink,
+        )
+        .expect_err("arity outside 2..=256 must be rejected");
+        assert!(
+            matches!(err, cml::Error::Corrupted { alg_id: 7, .. }),
+            "arity {arity}: {err:?}"
         );
     }
 }

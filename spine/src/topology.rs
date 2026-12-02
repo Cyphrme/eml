@@ -7,8 +7,8 @@
 //! but it does **not** decide how those subtrees are bagged into one root, nor
 //! what an inclusion proof points at. Those are *commitment* choices owned by
 //! each consumer: the append-only log bags its perfect-subtree peaks into a
-//! durable mountain range, the mutable tree folds them into a rebalanced tree —
-//! so the concrete topology lives with the structure that owns it, never here.
+//! durable mountain range — so the concrete topology lives with the structure that owns it, never
+//! here.
 //!
 //! What the core keeps is the **abstract skeleton interface** ([`SkeletonStep`]):
 //! the per-step `(position, sibling_count)` shape a consumer's concrete topology
@@ -26,56 +26,75 @@ use std::ops::RangeInclusive;
 /// range is defined exactly once.
 pub const ARITY_RANGE: RangeInclusive<u64> = 2..=256;
 
-/// Fold a non-empty frontier of elements into one root by repeatedly grouping
-/// the rightmost `k`, identical to the log's own root fold.
+/// A validated spine arity: an integer in [`ARITY_RANGE`] (`2..=256`).
 ///
-/// `items` must be non-empty. `merge` combines a group of `k` elements (or the
-/// final `2..=k` remainder) into one. For digest folds the caller passes
-/// `|chunk| nary_mr(hasher, ...)`; for shape construction, `|chunk|
-/// BagNode::Bag(chunk.to_vec())` (cml) or `|chunk|
-/// ShapeNode::Inner(chunk.to_vec())` (cmt).
+/// The grouping folds in this module loop until the working set shrinks by
+/// `k - 1` per step; an arity below 2 never shrinks it, so it would spin
+/// forever in a release build. Holding the arity as this type makes that case
+/// unrepresentable rather than a precondition each caller must remember.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Arity(u16);
+
+impl Arity {
+    /// The arity `k`, or `None` if `k` is outside [`ARITY_RANGE`].
+    #[must_use]
+    pub fn new(k: u64) -> Option<Self> {
+        if ARITY_RANGE.contains(&k) {
+            u16::try_from(k).ok().map(Self)
+        } else {
+            None
+        }
+    }
+
+    /// The arity as a `u64`, always in `2..=256`.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        u64::from(self.0)
+    }
+
+    /// The arity as a `usize`, always in `2..=256`.
+    #[must_use]
+    pub fn as_usize(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
+/// Fold a frontier of elements into one root by repeatedly grouping the
+/// rightmost `k`, identical to the log's own root fold.
+///
+/// Returns `None` iff `items` is empty. `merge` combines a group of `k`
+/// elements (or the final `2..=k` remainder) into one. For digest folds the
+/// caller passes `|chunk| nary_mr(hasher, ...)`; for shape construction,
+/// `|chunk| BagNode::Bag(chunk.to_vec())` (cml).
 ///
 /// This is the single implementation of the grouping loop shared by every
-/// frontier-fold site across the crates: `cml::mountain::bag_shape`,
-/// `cmt::shape::build`, and `cmt::shape::rebalanced_bag`.
-///
-/// # Panics
-///
-/// Panics (debug) if `items` is empty or `k < 2`.
+/// frontier-fold site across the crates, such as `cml::mountain::bag_shape`.
 #[must_use]
-pub fn fold_frontier<T, F>(mut items: Vec<T>, k: usize, merge: F) -> T
+pub fn fold_frontier<T, F>(mut items: Vec<T>, k: Arity, merge: F) -> Option<T>
 where
     F: Fn(&[T]) -> T,
 {
-    debug_assert!(!items.is_empty(), "fold_frontier: items must be non-empty");
-    debug_assert!(k >= 2, "fold_frontier: k must be >= 2");
+    let k = k.as_usize();
     if items.len() == 1 {
-        return items.into_iter().next().unwrap();
+        return items.pop();
+    }
+    if items.is_empty() {
+        return None;
     }
     while items.len() > k {
         let split = items.len() - k;
-        let merged = merge(&items[split..]);
-        items.truncate(split);
-        items.push(merged);
+        let tail = items.split_off(split);
+        items.push(merge(&tail));
     }
-    merge(&items)
+    Some(merge(&items))
 }
 
 /// Frontier decomposition of a log of `n` leaves at arity `k`.
 ///
 /// Returns `(left, height)` for each perfect k-ary subtree, left to right.
-///
-/// # Preconditions
-///
-/// `k` must be in `2..=256`. All callers are expected to pre-validate arity
-/// before calling this function. Violated in debug builds only (no-op in
-/// release builds — the caller already checked).
 #[must_use]
-pub fn frontier_for_size(n: u64, k: u64) -> Vec<(u64, u32)> {
-    debug_assert!(
-        ARITY_RANGE.contains(&k),
-        "frontier_for_size: arity {k} out of range 2..=256; caller must pre-validate"
-    );
+pub fn frontier_for_size(n: u64, k: Arity) -> Vec<(u64, u32)> {
+    let k = k.get();
     let mut frontier = Vec::new();
     let mut curr_left = 0;
     let mut temp_n = n;
@@ -101,19 +120,18 @@ pub fn frontier_for_size(n: u64, k: u64) -> Vec<(u64, u32)> {
 /// `hasher`, at arity `k`) into one member root.
 ///
 /// The [`Seal`](crate::Seal) stores peaks only and is topology-agnostic; the
-/// consumer supplies how they bag — the append-only log's mountain backward-bag,
-/// the mutable tree's rebalanced fold. A function pointer (not a closure type) so
+/// consumer supplies how they bag (the append-only log's mountain
+/// backward-bag). A function pointer (not a closure type) so
 /// it threads through the snapshot layer without per-call generics.
-pub type BagFn = fn(&dyn crate::Hasher, &[Vec<u8>], u64) -> Vec<u8>;
+pub type BagFn = fn(&dyn crate::Hasher, &[Vec<u8>], Arity) -> Vec<u8>;
 
 /// A skeleton provider: compute a structure's concrete inclusion skeleton for
 /// `(arity, tree_size, index)`, or `None` for an invalid position.
 ///
 /// The verifier is topology-agnostic; a caller that holds a proof but not the
 /// generating structure (a snapshot proof, a coupling verifier) threads this to
-/// supply the topology — the append-only log's `mountain_skeleton`, the mutable
-/// tree's `rebalanced_skeleton`. A function pointer so it threads without
-/// per-call generics.
+/// supply the topology — the append-only log's `mountain_skeleton`. A function pointer so it
+/// threads without per-call generics.
 pub type SkeletonFn = fn(u64, u64, u64) -> Option<Vec<SkeletonStep>>;
 
 /// One step of an inclusion skeleton, ordered leaf → root.
@@ -122,8 +140,8 @@ pub type SkeletonFn = fn(u64, u64, u64) -> Option<Vec<SkeletonStep>>;
 /// node on the path from a leaf's perfect-subtree peak up to the structure's
 /// root — and the [`crate::proof`] verifier pins a proof's trailing steps
 /// against it field by field. The core defines only the interface; which
-/// sequence a given structure produces (a mountain range's bag path, a
-/// rebalanced tree's grouping path) is the consumer's.
+/// sequence a given structure produces (a mountain range's bag path, say) is
+/// the consumer's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkeletonStep {
     /// Position of the path node among its parent's children (0-indexed).

@@ -15,7 +15,7 @@ use std::marker::PhantomData;
 
 use cml::LogKind;
 use cml::engine::{self, AlgView};
-use spine::{Hasher, Subtree, evaluate, frontier_for_size};
+use spine::{Arity, Hasher, Subtree, evaluate, frontier_for_size};
 
 use crate::log_error::{LogError, LogResult as Result};
 use crate::storage::{NodeWrite, Storage, WriteOp};
@@ -140,14 +140,13 @@ pub(crate) async fn apply_ops<S: Storage>(
 /// from: [`commit`](crate::NaryMerkleLog::commit) it to that same log
 /// before any other mutation of it. Committing a `Staged` after the log
 /// has moved on (another commit, append, or algorithm change), or to a
-/// different log, is a contract breach. It is caught by a `debug_assert`
-/// in debug builds; it is not a runtime error, and release builds do not
-/// check it. Holding the log by `&mut` across stage and commit, as a
-/// single-writer caller does, makes the breach impossible to write.
+/// different log, is refused with [`LogError::StaleStaged`] in every build
+/// and writes nothing. Holding the log by `&mut` across stage and commit, as
+/// a single-writer caller does, makes the breach impossible to write.
 #[derive(Debug)]
 pub struct Staged<S: Storage> {
     pub(crate) base: Generation,
-    pub(crate) arity: u64,
+    pub(crate) arity: Arity,
     pub(crate) algs: HashMap<u64, AlgView>,
     pub(crate) hasherless: HashSet<u64>,
     pub(crate) count: u64,
@@ -264,7 +263,7 @@ impl<S: Storage> Staged<S> {
             .algs
             .get(&alg_id)
             .ok_or(LogError::UnknownAlgorithm(alg_id))?;
-        Ok(engine::compute_root(view, self.arity as usize))
+        Ok(engine::compute_root(view, self.arity))
     }
 
     /// The staged number of flat leaf appends: what
@@ -317,7 +316,14 @@ impl<S: Storage> Staged<S> {
             nodes.extend(leaf_node);
             // The single-algorithm frontier carry is the CML engine's; the
             // combinator drives it once per active algorithm over one store.
-            engine::carry(view, alg_id, digest, self.count, self.arity, &mut nodes)?;
+            engine::carry(
+                view,
+                alg_id,
+                digest,
+                self.count,
+                self.arity.get(),
+                &mut nodes,
+            )?;
         }
         self.algs = algs;
         self.count += 1;

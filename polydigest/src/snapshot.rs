@@ -54,6 +54,16 @@ impl BoundSnapshot {
         Ok(Self { seal, alg_epochs })
     }
 
+    /// Replace the seal's opaque metadata. The timeline is validated against
+    /// the seal's tree size alone, which metadata does not touch, so no
+    /// re-validation is needed and none can fail.
+    pub(crate) fn with_meta(self, meta: spine::Meta) -> Self {
+        Self {
+            seal: self.seal.with_meta(meta),
+            alg_epochs: self.alg_epochs,
+        }
+    }
+
     /// A read borrow of the underlying structural seal.
     #[must_use]
     pub fn seal(&self) -> &Seal {
@@ -206,7 +216,7 @@ mod tests {
     /// The append-only log's mountain bag — these tests exercise the
     /// binding-root fold over member roots, so any consistent `bag` works; the
     /// MMR bag stands in for a concrete topology.
-    fn bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: u64) -> Vec<u8> {
+    fn bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: spine::Arity) -> Vec<u8> {
         cml::mountain::bag_peaks(hasher, peaks, k)
     }
 

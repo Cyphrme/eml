@@ -126,7 +126,7 @@ async fn run_double_resume_fold_sequence() -> (
         .await
         .unwrap();
     assert_eq!(
-        frontier_for_size(3, k).len(),
+        frontier_for_size(3, polydigest::Arity::new(k).expect("valid arity")).len(),
         2,
         "fixture sanity: size 3 has two peaks"
     );

@@ -1,6 +1,6 @@
 //! `Seal` — the general structural commitment lattice.
 //!
-//! Every freeze of a tree — mutable or append-only — produces a `Seal`. There
+//! Every freeze of a tree produces a `Seal`. There
 //! is exactly one structural commitment type, and it carries the **resumable
 //! frontier**: per algorithm, the digests of the perfect k-ary subtrees that
 //! [`frontier_for_size`](crate::topology::frontier_for_size) names at the sealed
@@ -28,8 +28,7 @@
 //! - each algorithm's **member root** is the consumer's *bag* of its frontier peaks
 //!   ([`Seal::member_root`]) — the raw per-algorithm root the leaves authenticate against. The
 //!   `Seal` stores peaks only and is topology-agnostic: how peaks bag into one root (an append-only
-//!   log's mountain backward-bag, a mutable tree's rebalanced fold) is supplied by the consumer,
-//!   not owned here;
+//!   log's mountain backward-bag) is supplied by the consumer, not owned here;
 //! - the **canonicalization run-extents** are the height `>= 1` frontier nodes, derived from
 //!   `(tree_size, arity)` alone ([`Seal::run_extents`]).
 //!
@@ -57,7 +56,7 @@
 use crate::error::{Error, Result};
 use crate::hasher::Hasher;
 use crate::metadata::Meta;
-use crate::topology::{ARITY_RANGE, frontier_for_size};
+use crate::topology::{Arity, frontier_for_size};
 
 /// One committed canonicalization run-extent: a contiguous collapse of
 /// `arity^height` consecutive leaves into a single subtree, beginning at leaf
@@ -114,7 +113,7 @@ pub struct Seal {
     tree_size: u64,
     /// Arity `k` (`2..=256`) the frontier was sealed under; fixes the frontier
     /// geometry every derived view reads.
-    arity: u64,
+    arity: Arity,
     /// Per-algorithm frontier peaks: `(alg_id, peaks)`, sorted by algorithm ID.
     /// `peaks` are the digests of the perfect k-ary subtrees named by
     /// [`frontier_for_size`]`(tree_size, arity)`, left to right — the complete
@@ -142,9 +141,7 @@ impl Seal {
     /// [`Error::MalformedFrontier`] if any algorithm's peak count does not match
     /// the canonical frontier length for `(tree_size, arity)`.
     pub fn new(tree_size: u64, arity: u64, frontiers: Vec<(u64, Vec<Vec<u8>>)>) -> Result<Self> {
-        if !ARITY_RANGE.contains(&arity) {
-            return Err(Error::BadArity);
-        }
+        let arity = Arity::new(arity).ok_or(Error::BadArity)?;
         // Cross-check that every algorithm's peak count matches the canonical
         // frontier geometry for (tree_size, arity). A mismatched count means
         // a caller constructed a Seal with a wrong or truncated peaks slice —
@@ -182,6 +179,12 @@ impl Seal {
     /// The spine arity `k` this frontier was sealed under.
     #[must_use]
     pub fn arity(&self) -> u64 {
+        self.arity.get()
+    }
+
+    /// The spine arity `k` as its validated type.
+    #[must_use]
+    pub fn typed_arity(&self) -> Arity {
         self.arity
     }
 
@@ -223,7 +226,7 @@ impl Seal {
     /// The `Seal` stores peaks only and is **topology-agnostic**: how the peaks
     /// bag into one root is the consumer's choice, supplied as
     /// `bag(hasher, peaks, arity)` — the append-only log passes its mountain
-    /// backward-bag, the mutable tree its rebalanced fold. The same `bag` applies
+    /// backward-bag. The same `bag` applies
     /// to every algorithm (one topology per structure).
     ///
     /// `hashers` resolves an algorithm's own hash; an algorithm with no hasher
@@ -343,18 +346,18 @@ mod tests {
 
     /// A generic rightmost-`k` grouping bag, used here only to exercise the
     /// `Seal`'s topology-agnostic peak-storage mechanism. A real consumer
-    /// supplies its own (the log's mountain backward-bag, the tree's rebalanced
-    /// fold); the `Seal` itself owns no topology.
-    fn test_bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: u64) -> Vec<u8> {
+    /// supplies its own (the log's mountain backward-bag); the `Seal` itself owns no topology.
+    fn test_bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: Arity) -> Vec<u8> {
         use crate::mr::nary_mr;
         use crate::topology::fold_frontier;
         if peaks.is_empty() {
             return hasher.empty();
         }
-        fold_frontier(peaks.to_vec(), k as usize, |chunk| {
+        fold_frontier(peaks.to_vec(), k, |chunk| {
             let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
             nary_mr(hasher, &refs)
         })
+        .unwrap()
     }
 
     #[test]

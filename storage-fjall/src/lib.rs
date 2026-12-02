@@ -1,13 +1,15 @@
 //! Fjall-backed persistence backend for the EML append-only library.
 //!
 //! Implements the library's generic `Storage` trait, so it serves any EML
-//! instantiation (eml, emt, …) rather than a specific one.
+//! instantiation (eml, …) rather than a specific one.
 //!
 //! # Scoping
 //!
 //! Many logical logs (e.g. one per Cyphr principal) share one fixed
-//! keyspace triplet -- `eml_leaves`, `eml_nodes`, `eml_metadata` -- opened
-//! once as [`LogKeyspaces`]. A [`FjallStorage`] is a *scope* over them: every
+//! keyspace quadruplet -- `eml_leaves`, `eml_nodes`, `eml_metadata`,
+//! `eml_keyed` -- opened once as [`LogKeyspaces`]. `eml_keyed` holds the
+//! keyed records of [`Storage::get_keyed`], written in the same atomic
+//! batch as the log operations. A [`FjallStorage`] is a *scope* over them: every
 //! key it touches begins with `u16 BE scope length ++ scope bytes`, so one
 //! scope's keys can neither equal nor be a byte-prefix of another's, and a
 //! prefix scan is confined to its scope. Scope is a key prefix and not a
@@ -79,7 +81,7 @@ pub enum FjallStorageError {
     InvalidOperation(String),
 }
 
-/// The fixed keyspace triplet every scope shares, opened once per database.
+/// The fixed keyspace quadruplet every scope shares, opened once per database.
 ///
 /// Cheap to clone (fjall handles are reference-counted). Opening it creates
 /// the keyspaces if absent -- the only keyspace creation in this crate --
@@ -91,11 +93,12 @@ pub struct LogKeyspaces {
     leaves: Keyspace,
     nodes: Keyspace,
     metadata: Keyspace,
+    keyed: Keyspace,
 }
 
 impl LogKeyspaces {
-    /// Open (creating if absent) `eml_leaves`, `eml_nodes` and
-    /// `eml_metadata` in `db`.
+    /// Open (creating if absent) `eml_leaves`, `eml_nodes`, `eml_metadata`
+    /// and `eml_keyed` in `db`.
     ///
     /// Taking the [`Database`] lets a caller share one physical database --
     /// one journal, atomic cross-keyspace batches -- with its other
@@ -112,11 +115,13 @@ impl LogKeyspaces {
         let leaves = open("eml_leaves")?;
         let nodes = open("eml_nodes")?;
         let metadata = open("eml_metadata")?;
+        let keyed = open("eml_keyed")?;
         Ok(Self {
             db,
             leaves,
             nodes,
             metadata,
+            keyed,
         })
     }
 }
@@ -161,7 +166,7 @@ impl FjallStorage {
 
     /// A storage over `scope` within `keyspaces`.
     ///
-    /// Does no IO and creates no keyspace: it clones three handles and
+    /// Does no IO and creates no keyspace: it clones four handles and
     /// builds the key prefix, so it is free to call on every load. Distinct
     /// scopes -- including one that is a byte-prefix of another -- are fully
     /// isolated: leaves, nodes, metadata, counts and scans. The empty scope
@@ -198,7 +203,12 @@ impl FjallStorage {
     pub fn drop_scope(self) -> Result<(), FjallStorageError> {
         let db_err = |e: fjall::Error| FjallStorageError::Database(e.to_string());
         let mut batch = self.ks.db.batch();
-        for ks in [&self.ks.leaves, &self.ks.nodes, &self.ks.metadata] {
+        for ks in [
+            &self.ks.leaves,
+            &self.ks.nodes,
+            &self.ks.metadata,
+            &self.ks.keyed,
+        ] {
             for item in ks.prefix(&self.prefix) {
                 batch.remove(ks, item.key().map_err(db_err)?);
             }
@@ -270,6 +280,15 @@ impl Storage for FjallStorage {
         Ok(value.map(|bytes| bytes.to_vec()))
     }
 
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        let value = self
+            .ks
+            .keyed
+            .get(self.key(key))
+            .map_err(|e| FjallStorageError::Database(e.to_string()))?;
+        Ok(value.map(|bytes| bytes.to_vec()))
+    }
+
     async fn load_algorithm_metas(&self) -> Result<AlgorithmMetas, Self::Error> {
         let mut metas = Vec::new();
         for item in self.ks.metadata.prefix(&self.prefix) {
@@ -302,20 +321,12 @@ impl Storage for FjallStorage {
 
             let mut epochs = Vec::with_capacity(val_bytes.len() / 16);
             for chunk in val_bytes.chunks_exact(16) {
-                let start_bytes =
-                    chunk[0..8]
-                        .try_into()
-                        .map_err(|e: std::array::TryFromSliceError| {
-                            FjallStorageError::MetadataCorruption(e.to_string())
-                        })?;
-                let end_bytes =
-                    chunk[8..16]
-                        .try_into()
-                        .map_err(|e: std::array::TryFromSliceError| {
-                            FjallStorageError::MetadataCorruption(e.to_string())
-                        })?;
-                let start = u64::from_be_bytes(start_bytes);
-                let end = u64::from_be_bytes(end_bytes);
+                let corrupt = |e: std::array::TryFromSliceError| {
+                    FjallStorageError::MetadataCorruption(e.to_string())
+                };
+                let (start_bytes, end_bytes) = chunk.split_at(8);
+                let start = u64::from_be_bytes(start_bytes.try_into().map_err(corrupt)?);
+                let end = u64::from_be_bytes(end_bytes.try_into().map_err(corrupt)?);
                 epochs.push((start, end));
             }
             metas.push((alg_id, epochs));
@@ -332,12 +343,12 @@ impl Storage for FjallStorage {
         match value {
             None => Ok(0),
             Some(bytes) => {
-                if bytes.len() != 8 {
-                    return Err(FjallStorageError::MetadataCorruption(
+                let count = <[u8; 8]>::try_from(&*bytes).map_err(|_| {
+                    FjallStorageError::MetadataCorruption(
                         "log_meta value must be 8 bytes".to_string(),
-                    ));
-                }
-                Ok(u64::from_be_bytes(bytes[0..8].try_into().unwrap()))
+                    )
+                })?;
+                Ok(u64::from_be_bytes(count))
             },
         }
     }
@@ -389,6 +400,19 @@ impl Storage for FjallStorage {
                     }
                 },
                 WriteOp::SeedFrontier { .. } => {},
+                WriteOp::ExpectKeyed { key, value } => {
+                    let held = self
+                        .ks
+                        .keyed
+                        .get(self.key(key))
+                        .map_err(|e| FjallStorageError::Database(e.to_string()))?;
+                    if held.as_deref() != *value {
+                        return Err(FjallStorageError::InvalidOperation(format!(
+                            "keyed record {key:02x?} does not hold the expected value"
+                        )));
+                    }
+                },
+                WriteOp::PutKeyed { .. } | WriteOp::DeleteKeyed { .. } => {},
             }
         }
 
@@ -470,6 +494,13 @@ impl Storage for FjallStorage {
                         }
                     }
                 },
+                WriteOp::PutKeyed { key, value } => {
+                    batch.insert(&self.ks.keyed, self.key(key), *value);
+                },
+                WriteOp::DeleteKeyed { key } => {
+                    batch.remove(&self.ks.keyed, self.key(key));
+                },
+                WriteOp::ExpectKeyed { .. } => {},
             }
         }
 

@@ -12,7 +12,7 @@
 //! the epoch views (the binding root) on one type, the shape the append-only log
 //! and the proofs over a snapshot consume.
 
-use spine::{Hasher, Meta, RunExtent, Seal, frontier_for_size};
+use spine::{Arity, Hasher, Meta, RunExtent, Seal, frontier_for_size};
 
 use crate::error::{Error, Result};
 use crate::snapshot::BoundSnapshot;
@@ -63,7 +63,6 @@ impl Sealed {
     /// [`spine::Error::MalformedFrontier`] if its peak count does not match the
     /// canonical frontier geometry at its close size.
     pub fn with_dormant_frontiers(mut self, dormant: Vec<(u64, Vec<Vec<u8>>)>) -> Result<Self> {
-        let arity = self.arity();
         for (i, (id, peaks)) in dormant.iter().enumerate() {
             let close = self
                 .alg_epochs()
@@ -73,10 +72,10 @@ impl Sealed {
                 .map(|&(_, end)| end)
                 .filter(|&end| end != u64::MAX)
                 .ok_or(Error::MalformedEpochs)?;
-            if self.peaks(*id).is_some() || dormant[..i].iter().any(|(other, _)| other == id) {
+            if self.peaks(*id).is_some() || dormant.iter().take(i).any(|(other, _)| other == id) {
                 return Err(Error::MalformedEpochs);
             }
-            if peaks.len() != frontier_for_size(close, arity).len() {
+            if peaks.len() != frontier_for_size(close, self.typed_arity()).len() {
                 return Err(spine::Error::MalformedFrontier.into());
             }
         }
@@ -94,11 +93,8 @@ impl Sealed {
     /// Attach an opaque metadata payload, consuming and returning `self`.
     #[must_use]
     pub fn with_meta(self, meta: Meta) -> Self {
-        let alg_epochs = self.snapshot.alg_epochs().to_vec();
-        let seal = self.snapshot.seal().clone().with_meta(meta);
-        // The timeline already validated at construction, so re-binding cannot fail.
         Self {
-            snapshot: BoundSnapshot::new(seal, alg_epochs).expect("timeline already validated"),
+            snapshot: self.snapshot.with_meta(meta),
             dormant: self.dormant,
         }
     }
@@ -113,6 +109,11 @@ impl Sealed {
     #[must_use]
     pub fn arity(&self) -> u64 {
         self.snapshot.seal().arity()
+    }
+
+    /// The spine arity as its validated type.
+    pub(crate) fn typed_arity(&self) -> Arity {
+        self.snapshot.seal().typed_arity()
     }
 
     /// A read borrow of each active algorithm's frontier peaks.

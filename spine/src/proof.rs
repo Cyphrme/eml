@@ -16,8 +16,7 @@
 //!
 //! The verifier is **topology-agnostic**: it knows the skeleton *mechanism* (pin
 //! the trailing steps, hash-chain the prefix) but not the concrete topology. The
-//! append-only log supplies a mountain-range skeleton, the mutable tree a
-//! rebalanced one; one verifier serves both because the skeleton is the seam.
+//! append-only log supplies a mountain-range skeleton; the skeleton is the seam.
 //! This mirrors the Lean corpus, whose `inclusion_soundness` is stated over an
 //! abstract `SkeletonValid` predicate rather than a baked-in topology.
 //!
@@ -91,9 +90,8 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 ///
 /// `skeleton` and `root` are **trusted parameters**. The skeleton is the
 /// structure's canonical topology, computed by the consumer from its own trusted
-/// `(index, tree_size, arity)` (an append-only log's mountain skeleton, a mutable
-/// tree's rebalanced skeleton). Soundness comes from the verifier pinning the
-/// proof's trailing steps against this exact skeleton and rejecting any
+/// `(index, tree_size, arity)` (an append-only log's mountain skeleton). Soundness comes from the
+/// verifier pinning the proof's trailing steps against this exact skeleton and rejecting any
 /// deviation; the proof itself supplies only sibling digests. The skeleton and
 /// root MUST therefore be obtained from an authenticated source — derived from a
 /// signed Tree Head (STH) or trusted checkpoint — never from the proof or any
@@ -133,10 +131,11 @@ pub fn verify_inclusion_path_structure(skeleton: &[SkeletonStep], path: &[ProofS
         return false;
     }
     let d = path.len() - skeleton.len();
-    path[d..]
-        .iter()
-        .zip(skeleton.iter())
-        .all(|(step, shape)| step.shape() == *shape)
+    path.get(d..).is_some_and(|tail| {
+        tail.iter()
+            .zip(skeleton.iter())
+            .all(|(step, shape)| step.shape() == *shape)
+    })
 }
 
 /// Reconstruct the raw root from an inclusion proof path and its trusted

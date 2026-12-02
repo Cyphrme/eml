@@ -234,7 +234,11 @@ fn old_root_needs_merged_left_siblings() {
         // peak and so diverges from the true old root.
         let mut naive: Vec<Vec<u8>> = proof.new_peaks[..proof.split_index].to_vec();
         naive.push(proof.boundary_hash.clone());
-        let naive_root = eml::bag_peaks(&Sha256Hasher, &naive, k);
+        let naive_root = eml::bag_peaks(
+            &Sha256Hasher,
+            &naive,
+            eml::Arity::new(k).expect("valid arity"),
+        );
         assert_ne!(
             naive_root, old_root,
             "merge case must diverge from the naive old-root formula"

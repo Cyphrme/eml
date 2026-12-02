@@ -2388,6 +2388,10 @@ impl Storage for MockStorage {
         Ok(None)
     }
 
+    async fn get_keyed(&self, _key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        Ok(None)
+    }
+
     async fn load_algorithm_metas(&self) -> Result<eml::AlgorithmMetas, Self::Error> {
         self.metas.clone()
     }
@@ -2596,6 +2600,10 @@ impl eml::Storage for ErrorMaskingStorage {
         height: u32,
     ) -> Result<Option<Vec<u8>>, Self::Error> {
         self.inner.get_node(alg_id, left, height).await
+    }
+
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        self.inner.get_keyed(key).await
     }
 
     async fn load_algorithm_metas(&self) -> Result<eml::AlgorithmMetas, Self::Error> {
@@ -3049,7 +3057,7 @@ fn test_reduction_count_overflow() {
     // u64::MAX + 1 == 2^64, which is divisible by 2 exactly 64 times.
     // Verify the function returns the correct count without panicking or
     // looping infinitely.
-    let res = eml::reduction_count(u64::MAX, 2);
+    let res = eml::reduction_count(u64::MAX, eml::Arity::new(2).expect("valid arity"));
     assert_eq!(res, 64);
 }
 

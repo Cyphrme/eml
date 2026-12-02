@@ -68,6 +68,9 @@ enum OpKind {
     RemoveAlgorithm,
     ResumeAlgorithm,
     SeedFrontier,
+    PutKeyed,
+    DeleteKeyed,
+    ExpectKeyed,
 }
 
 /// A `MemoryStorage` that records every `apply` call (the op kinds, in
@@ -99,6 +102,10 @@ impl Storage for Recording {
         self.inner.get_node(alg_id, left, height).await
     }
 
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        self.inner.get_keyed(key).await
+    }
+
     async fn load_algorithm_metas(&self) -> Result<AlgorithmMetas, Self::Error> {
         self.inner.load_algorithm_metas().await
     }
@@ -117,6 +124,9 @@ impl Storage for Recording {
                     WriteOp::RemoveAlgorithm { .. } => OpKind::RemoveAlgorithm,
                     WriteOp::ResumeAlgorithm { .. } => OpKind::ResumeAlgorithm,
                     WriteOp::SeedFrontier { .. } => OpKind::SeedFrontier,
+                    WriteOp::PutKeyed { .. } => OpKind::PutKeyed,
+                    WriteOp::DeleteKeyed { .. } => OpKind::DeleteKeyed,
+                    WriteOp::ExpectKeyed { .. } => OpKind::ExpectKeyed,
                 })
                 .collect(),
         );
@@ -295,16 +305,15 @@ fn failed_commit_leaves_the_log_unchanged() {
     });
 }
 
-/// Committing a `Staged` built against an older generation of the log is a
-/// contract breach, caught in debug builds.
+/// Committing a `Staged` built against an older generation of the log is
+/// refused with a typed error, in debug and release builds alike, and leaves
+/// both the log and the store exactly as they were.
 ///
-/// Red if commit silently applies a stale `Staged` in a debug build. Release
-/// builds carry no check by design (staleness is not a runtime error); this
-/// test exists only where the check does.
-#[cfg(debug_assertions)]
+/// Red if commit applies a stale `Staged` (a release-only check would let a
+/// second stage overwrite the first commit's nodes and adopt a state that never
+/// followed from the log).
 #[test]
-#[should_panic(expected = "stale")]
-fn committing_a_stale_staged_panics_in_debug() {
+fn committing_a_stale_staged_is_a_typed_error() {
     smol::block_on(async {
         let mut log = log_with(2, 3).await;
         let mut first = log.stage();
@@ -312,6 +321,13 @@ fn committing_a_stale_staged_panics_in_debug() {
         let mut second = log.stage();
         second.append_leaf(b"b").unwrap();
         log.commit(first).await.unwrap();
-        let _ = log.commit(second).await;
+
+        let (size, root) = (log.size(), log.root_for(0).unwrap());
+        let err = log.commit(second).await.unwrap_err();
+        assert_eq!(err, polydigest::LogError::StaleStaged);
+        assert_eq!(log.size(), size);
+        assert_eq!(log.root_for(0).unwrap(), root);
+        let oracle = reopen(&log, &[0]).await;
+        assert_eq!(oracle.root_for(0).unwrap(), root);
     });
 }

@@ -17,7 +17,7 @@ compaction guarantees.
 - **Durable leaf storage** — leaves persisted to disk via Fjall's LSM engine
 - **Concurrent access** — thread-safe key-value operations with isolation
 - **Many logs, fixed keyspaces** — scopes are a length-prefixed key prefix over one
-  keyspace triplet, so adding a log creates no keyspace
+  keyspace quadruplet, so adding a log creates no keyspace
 - **Configurable backends** — Fjall's column families for flexible schema design
 
 ## Usage
@@ -25,7 +25,7 @@ compaction guarantees.
 ```rust
 use storage_fjall::{FjallStorage, LogKeyspaces};
 
-// Once per database: creates `eml_leaves`, `eml_nodes`, `eml_metadata`.
+// Once per database: creates `eml_leaves`, `eml_nodes`, `eml_metadata`, `eml_keyed`.
 let keyspaces = LogKeyspaces::open(db)?;
 
 // Per log (e.g. per principal): no IO, no keyspace creation. Free to call

@@ -10,9 +10,9 @@
 //!
 //! The spine carries no **commitment topology**: how perfect subtrees are bagged
 //! into one root, and what an inclusion proof points at, are owned by each
-//! consumer (the append-only log's mountain range; the mutable tree's rebalanced
-//! fold). The seam between them is the [`SkeletonStep`] interface — the consumer
-//! computes its concrete skeleton, the spine verifier pins a proof against it.
+//! consumer (the append-only log's mountain range). The seam between them is the [`SkeletonStep`]
+//! interface — the consumer computes its concrete skeleton, the spine verifier pins a proof against
+//! it.
 //!
 //! Activation, the committed epoch timeline, the null-run-extents, the binding
 //! root, and coupling are **not** here — they are the `polydigest` combinator's
@@ -42,7 +42,7 @@ pub use proof::{
 pub use seal::{RunExtent, Seal};
 pub use subtree::Subtree;
 pub use topology::{
-    ARITY_RANGE, BagFn, SkeletonFn, SkeletonStep, fold_frontier, frontier_for_size,
+    ARITY_RANGE, Arity, BagFn, SkeletonFn, SkeletonStep, fold_frontier, frontier_for_size,
 };
 
 /// Dynamically generate a null digest constant using the hasher.

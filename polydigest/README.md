@@ -1,9 +1,9 @@
 # polydigest — the combinator
 
 **Tier L3 — the combinator over a shared data substrate.** `polydigest` lifts a
-single-algorithm canonical-ml log or canonical-mt tree across **N algorithms over 
-one shared data substrate**. It depends on canonical-ml and canonical-mt (which 
-depend on `merkle-spine`); the instantiations `eml` / `emt` depend on it.
+single-algorithm canonical-ml log across **N algorithms over one shared data
+substrate**. It depends on canonical-ml (which depends on `merkle-spine`); the
+instantiation `eml` depends on it.
 
 ## Role
 
@@ -12,8 +12,7 @@ and raise per-algorithm cost. It is a combinator over **one** substrate: the lea
 entries live once, and each algorithm is a frontier / hash-view over them, so its
 only per-algorithm cost is its own hashing. The append-only driver
 (`NaryMerkleLog`) holds the shared store plus, per algorithm, a `{hasher, frontier}`
-view; its mutable peer is `EpochTree` (`polydigest(cmt)`), the same combinator lifting a
-`cmt::Cmt`.
+view.
 
 It adds the three concepts the structural core (`spine`) deliberately omits:
 
@@ -66,15 +65,15 @@ cost increase.
 ```
 merkle-spine — the structural core
   │
-  ├── canonical-ml (append-only)   canonical-mt (mutable)
-  │        ╲             ╱
+  ├── canonical-ml (append-only)
+  │        │
   │      polydigest  ◄── this crate (the combinator)
   │         │
-  │       EML / EMT  (k=2 instantiations)
+  │       EML  (k=2 instantiation)
 ```
 
 ## Further reading
 
-- `canonical-ml` / `canonical-mt` — the single-algorithm engines this combinator drives.
-- `eml` / `emt` — the concrete instantiations at `k = 2`.
+- `canonical-ml` — the single-algorithm engine this combinator drives.
+- `eml` — the concrete instantiation at `k = 2`.
 - [`../docs/architecture.md`](../docs/architecture.md) — the full design.

@@ -13,22 +13,21 @@ categories.workspace = true
 
 [dependencies]
 # The polydigest combinator lifts the structural spine across N algorithms by
-# driving N single-algorithm CML/CMT engines over one shared substrate; it
-# depends on the spine (the structural facet, the binding-root fold), CML (the
-# append-only per-algorithm engine), and CMT (the mutable single-algorithm tree
-# it lifts as `polydigest(cmt)`).
+# driving N single-algorithm CML engines over one shared substrate; it depends
+# on the spine (the structural facet, the binding-root fold) and CML (the
+# append-only per-algorithm engine).
 spine = { version = "0.1.1", path = "../spine", package = "merkle-spine" }
 cml = { version = "0.1.1", path = "../cml", package = "canonical-ml" }
-cmt = { version = "0.1", path = "../cmt", package = "canonical-mt" }
 
 [dev-dependencies]
 sha2 = "0.10"
 smol = "2.0"
 spine = { version = "0.1.1", path = "../spine", package = "merkle-spine" }
 cml = { version = "0.1.1", path = "../cml", package = "canonical-ml" }
-cmt = { version = "0.1", path = "../cmt", package = "canonical-mt" }
 # Compile-level API-surface lint (tests/api_surface.rs): parses this crate's
 # own `src/storage.rs` to check the `Storage` trait's mutating-method count,
 # mirroring storage-git's own syn-based tripwires (tests/acceptance_encodings.rs).
 syn       = { version = "2", features = ["full", "visit"] }
 quote     = "1"
+# Property tests of the keyed-record conformance suite (tests/keyed_conformance).
+proptest  = "1"

@@ -4,7 +4,7 @@
 //! committed basis) and the **real historical leaf data**, rebuilds a full,
 //! readable single-algorithm tree over that data, and **verifies the rebuilt
 //! binding root against the `Sealed`'s committed binding root**. A target the
-//! data cannot reproduce — wrong leaves, a layout the chosen kind cannot rebuild
+//! data cannot reproduce — wrong leaves, a layout the data cannot rebuild
 //! — yields a root mismatch and is **rejected**. This is what lets a holder of
 //! the data verify a commitment *without trusting any attester*: the only thing
 //! the verifier must hold besides the data is the committed binding root (which
@@ -28,48 +28,17 @@
 //! leaves, or leaf data with no committed basis to unroll against, is rejected
 //! rather than guessed.
 //!
-//! # Target kind
+//! # Result
 //!
-//! The rebuilt tree is materialized as the caller's chosen [`FillKind`] — a
-//! readable append-only log (EML) or a mutable tree (EMT). Both fold the same
-//! committed partition over the same data, so both reproduce the same root; the
-//! kind selects only the materialization the caller wants back. A kind that
-//! cannot reproduce the committed layout fails the binding-root check.
+//! The rebuilt tree is an append-only log's: the committed partition is folded
+//! with the log's peak-bag ([`cml::mountain::bag_peaks`]). A layout the data
+//! cannot reproduce fails the binding-root check.
 
-use spine::{Hasher, constant_time_eq, frontier_for_size, nary_mr};
+use cml::mountain::bag_peaks;
+use spine::{Arity, Hasher, constant_time_eq, frontier_for_size, nary_mr};
 
 use crate::Sealed;
 use crate::root::combined_root;
-
-/// Which readable materialization [`fill`] produces.
-///
-/// Both kinds unroll the same committed partition over the same data and bag the
-/// resulting peaks with their own peak-fold ([`FillKind::bag`]). Under MMR the
-/// log's peak-bag is the established rightmost-`k` grouping — the **same** fold
-/// the mutable tree uses — so the two kinds currently reproduce the **same** root
-/// (the commitment is unchanged by the migration; durability lives in the proof,
-/// not the root). A fill verifies against a commitment of its own kind; the
-/// per-kind `bag` keeps that correct should the topologies ever diverge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FillKind {
-    /// A readable append-only log (EML) materialization.
-    Eml,
-    /// A readable mutable-tree (EMT) materialization.
-    Emt,
-}
-
-impl FillKind {
-    /// The peak-bagging this kind commits with. Both are the established
-    /// rightmost-`k` grouping ([`cml::mountain::bag_peaks`] ≡ [`cmt::rebalanced_bag`]),
-    /// named per kind so the two stay distinguishable by intent.
-    #[must_use]
-    pub fn bag(self) -> spine::BagFn {
-        match self {
-            Self::Eml => cml::mountain::bag_peaks,
-            Self::Emt => cmt::rebalanced_bag,
-        }
-    }
-}
 
 /// Why a [`fill`] request was rejected.
 ///
@@ -118,8 +87,8 @@ pub enum FillError {
     /// The rebuilt binding root does not match the `Sealed`'s committed binding
     /// root for the filled algorithm.
     ///
-    /// The data and target kind could not reproduce the committed layout — a
-    /// forged leaf, the wrong data, or a layout the kind cannot rebuild. This is
+    /// The data could not reproduce the committed layout — a
+    /// forged leaf, the wrong data, or a layout it cannot rebuild. This is
     /// the trustless rejection: the commitment is not vouched for by the data.
     BindingRootMismatch {
         /// The algorithm whose binding root failed to reproduce.
@@ -179,7 +148,6 @@ impl std::error::Error for FillError {}
 pub struct FilledTree {
     alg_id: u64,
     tree_size: u64,
-    kind: FillKind,
     root: Vec<u8>,
 }
 
@@ -196,12 +164,6 @@ impl FilledTree {
         self.tree_size
     }
 
-    /// The materialization kind the caller requested.
-    #[must_use]
-    pub fn kind(&self) -> FillKind {
-        self.kind
-    }
-
     /// The gapless single-algorithm member root recomputed over the real leaf
     /// data — verified equal to the `Sealed`'s committed binding root.
     #[must_use]
@@ -216,7 +178,7 @@ impl FilledTree {
 ///
 /// `alg_id` names the algorithm to fill and `hasher` is its hash function (the
 /// `Sealed` froze digests, not hashers). `leaf_data` is every leaf the `Sealed`
-/// committed, in index order. `kind` selects the readable materialization.
+/// committed, in index order.
 /// `all_hashers` resolves every active algorithm's own hash for the
 /// promotion-aware binding-root check (for a single-algorithm promoted
 /// commitment it may carry just `alg_id`).
@@ -239,11 +201,11 @@ pub fn fill<D: AsRef<[u8]>>(
     alg_id: u64,
     hasher: &dyn Hasher,
     leaf_data: &[D],
-    kind: FillKind,
     all_hashers: &[(u64, &dyn Hasher)],
 ) -> Result<FilledTree, FillError> {
     let tree_size = sealed.tree_size();
-    let k = sealed.arity();
+    let ka = sealed.typed_arity();
+    let k = ka.get();
 
     // ── The algorithm must have a committed frontier to fill against. ──
     if sealed.peaks(alg_id).is_none() {
@@ -265,22 +227,26 @@ pub fn fill<D: AsRef<[u8]>>(
     //    left-to-right partition of [0, tree_size) — the authoritative unroll
     //    boundary (INV-AUTH-BOUNDARY). A partition that does not cover the
     //    sealed size is an inconsistent basis and is rejected. ──
-    let partition = committed_partition(sealed, tree_size, k)?;
+    let partition = committed_partition(sealed, tree_size, ka)?;
 
     // ── Unroll each committed component over the real leaves it stands for.
     //    The algorithm is active at every position (the fill closes any gaps),
     //    so every leaf contributes its real hash and no cell is null. The
-    //    component peaks are then bagged with the **kind's** fold (EML → MMR
-    //    backward-bag, EMT → rebalanced): the two kinds reproduce different
-    //    roots, so a fill verifies against a commitment of its own kind. ──
+    //    component peaks are then bagged with the log's peak fold. ──
     let mut component_roots = Vec::with_capacity(partition.len());
     for &(left, height) in &partition {
         let span = k.pow(height) as usize;
         let lo = left as usize;
-        let component = subtree_root(hasher, &leaf_data[lo..lo + span], k);
+        let leaves = leaf_data
+            .get(lo..lo + span)
+            .ok_or(FillError::LeafCountMismatch {
+                committed: tree_size,
+                supplied: leaf_data.len() as u64,
+            })?;
+        let component = subtree_root(hasher, leaves, k);
         component_roots.push(component);
     }
-    let member_root = kind.bag()(hasher, &component_roots, k);
+    let member_root = bag_peaks(hasher, &component_roots, ka);
 
     // ── Trustless verification: the rebuilt binding root must equal the one
     //    the Sealed committed. For a gapless single-algorithm fill the rebuilt
@@ -288,16 +254,13 @@ pub fn fill<D: AsRef<[u8]>>(
     //    binding root is the promotion-aware combined root, which we compute
     //    from the rebuilt member root and the committed timeline. A mismatch
     //    means the data could not reproduce the committed layout. ──
-    // The committed seal must have been bagged with this kind's topology; verify
-    // the rebuilt member root reproduces the committed binding root under the
-    // same bag. (Filling an EMT against an EML seal — or vice versa — correctly
-    // mismatches: the two topologies commit different roots.)
+    // Verify the rebuilt member root reproduces the committed binding root
+    // under the same bag.
     let committed = sealed
-        .binding_root(alg_id, hasher, all_hashers, kind.bag())
-        .map_err(fill_error_from_missing_hasher)?
+        .binding_root(alg_id, hasher, all_hashers, bag_peaks)
+        .map_err(|e| fill_error_from_combinator(e, alg_id))?
         .ok_or(FillError::UnknownAlgorithm(alg_id))?;
-    let rebuilt_binding =
-        rebuilt_binding_root(sealed, alg_id, hasher, &member_root, all_hashers, kind)?;
+    let rebuilt_binding = rebuilt_binding_root(sealed, alg_id, hasher, &member_root, all_hashers)?;
     if !constant_time_eq(&rebuilt_binding, &committed) {
         return Err(FillError::BindingRootMismatch { alg_id });
     }
@@ -305,7 +268,6 @@ pub fn fill<D: AsRef<[u8]>>(
     Ok(FilledTree {
         alg_id,
         tree_size,
-        kind,
         root: member_root,
     })
 }
@@ -322,7 +284,6 @@ fn rebuilt_binding_root(
     hasher: &dyn Hasher,
     member_root: &[u8],
     all_hashers: &[(u64, &dyn Hasher)],
-    kind: FillKind,
 ) -> Result<Vec<u8>, FillError> {
     // The fold's children are every active algorithm's member root; for the
     // filled algorithm we substitute the rebuilt root so the check verifies the
@@ -330,8 +291,8 @@ fn rebuilt_binding_root(
     // root set: folding over a truncated one (a missing hasher silently dropped)
     // would compare against a binding root no algorithm committed.
     let mut members = sealed
-        .all_member_roots(all_hashers, kind.bag())
-        .map_err(fill_error_from_missing_hasher)?;
+        .all_member_roots(all_hashers, bag_peaks)
+        .map_err(|e| fill_error_from_combinator(e, alg_id))?;
     for (id, mr) in &mut members {
         if *id == alg_id {
             *mr = member_root.to_vec();
@@ -347,18 +308,18 @@ fn rebuilt_binding_root(
 }
 
 /// Map a combinator [`crate::Error`] from a member/binding-root fold into the
-/// fill error channel. Only [`spine::Error::MissingHasher`] can arise here — the
-/// timeline and arity were validated when the `Sealed` was constructed — so any
-/// other variant is unreachable on this path.
-fn fill_error_from_missing_hasher(e: crate::Error) -> FillError {
+/// fill error channel. [`spine::Error::MissingHasher`] is the only variant a
+/// well-formed `Sealed` can produce here: its timeline and arity were
+/// validated at construction. Any other variant means the committed basis
+/// cannot be folded into the binding root at all, so it is reported as the
+/// binding root not being reproduced rather than assumed away.
+fn fill_error_from_combinator(e: crate::Error, alg_id: u64) -> FillError {
     match e {
         crate::Error::Spine(spine::Error::MissingHasher { alg_id }) => {
             FillError::MissingHasher { alg_id }
         },
         crate::Error::Spine(spine::Error::BadArity | spine::Error::MalformedFrontier)
-        | crate::Error::MalformedEpochs => {
-            unreachable!("binding-root fold over a validated Sealed yields only MissingHasher")
-        },
+        | crate::Error::MalformedEpochs => FillError::BindingRootMismatch { alg_id },
     }
 }
 
@@ -373,9 +334,10 @@ fn fill_error_from_missing_hasher(e: crate::Error) -> FillError {
 fn committed_partition(
     sealed: &Sealed,
     tree_size: u64,
-    k: u64,
+    ka: Arity,
 ) -> Result<Vec<(u64, u32)>, FillError> {
-    let canonical = frontier_for_size(tree_size, k);
+    let k = ka.get();
+    let canonical = frontier_for_size(tree_size, ka);
 
     let mut partition: Vec<(u64, u32)> = sealed
         .run_extents()
@@ -477,68 +439,27 @@ mod tests {
         log.root_for_at(0, log.count()).await.unwrap()
     }
 
-    /// Build a single-algorithm (alg 0 from genesis) mutable tree over `data` and
-    /// seal it — the EMT-topology (rebalanced) counterpart of `gapless_sealed`.
-    fn emt_sealed(data: &[Vec<u8>], k: usize) -> Sealed {
-        let mut t = crate::EpochTree::new(crate::CmtConfig { arity: k as u64 }).unwrap();
-        t.register_algorithm(0, Box::new(Sha256Hasher)).unwrap();
-        for (i, leaf) in data.iter().enumerate() {
-            t.set(i as u64, leaf.clone(), Vec::new()).unwrap();
-        }
-        t.seal().unwrap()
-    }
-
-    /// The from-scratch EMT oracle: a fresh single-algorithm mutable tree over the
-    /// same data (its root is the rebalanced fold).
-    fn emt_from_scratch_root(data: &[Vec<u8>], k: usize) -> Vec<u8> {
-        let mut t = crate::EpochTree::new(crate::CmtConfig { arity: k as u64 }).unwrap();
-        t.register_algorithm(0, Box::new(Sha256Hasher)).unwrap();
-        for (i, leaf) in data.iter().enumerate() {
-            t.set(i as u64, leaf.clone(), Vec::new()).unwrap();
-        }
-        t.root(0).unwrap()
-    }
-
     // ─────────────────────────────────────────────────────────────────────
-    // CORRECTNESS ORACLE + TRUSTLESS VERIFY — each fill kind reproduces a
-    // from-scratch build of its own structure AND verifies against a committed
-    // binding root of the MATCHING kind, across a sweep of sizes (incl.
-    // non-powers-of-k) and arities. No difftest baseline (D7); the from-scratch
-    // rebuild is the oracle.
-    //
-    // Both retained capabilities (EML and EMT fill) are tested, each against a
-    // seal of its own kind. Under the root-preserving peak-bag (the established
-    // rightmost-k grouping) the two kinds' folds coincide, so this also confirms
-    // the commitment is unchanged across kinds; the test pins each kind against
-    // its own seal regardless, which stays correct if the topologies ever diverge.
+    // CORRECTNESS ORACLE + TRUSTLESS VERIFY — the fill reproduces a from-scratch
+    // build of the log and verifies against its committed binding root, across a
+    // sweep of sizes (incl. non-powers-of-k) and arities. No difftest baseline
+    // (D7); the from-scratch rebuild is the oracle.
     // ─────────────────────────────────────────────────────────────────────
 
     #[test]
-    fn filled_root_equals_from_scratch_and_verifies_per_kind() {
+    fn filled_root_equals_from_scratch_and_verifies() {
         smol::block_on(async {
             let h = Sha256Hasher;
             let hashers: [(u64, &dyn Hasher); 1] = [(0, &h)];
             for k in [2usize, 3, 4] {
                 for n in 1u64..40 {
                     let data = leaves(n);
-
-                    // EML fill against an append-only (MMR) seal.
-                    let eml_sealed = gapless_sealed(&data, k).await;
-                    let eml_oracle = from_scratch_root(&data, k).await;
-                    let eml_filled = fill(&eml_sealed, 0, &h, &data, FillKind::Eml, &hashers)
-                        .expect("gapless data verifies against the EML binding root");
-                    assert_eq!(eml_filled.root(), eml_oracle.as_slice(), "EML n={n} k={k}");
-                    assert_eq!(eml_filled.tree_size(), n);
-                    assert_eq!(eml_filled.kind(), FillKind::Eml);
-
-                    // EMT fill against a mutable-tree (rebalanced) seal.
-                    let emt_sealed = emt_sealed(&data, k);
-                    let emt_oracle = emt_from_scratch_root(&data, k);
-                    let emt_filled = fill(&emt_sealed, 0, &h, &data, FillKind::Emt, &hashers)
-                        .expect("gapless data verifies against the EMT binding root");
-                    assert_eq!(emt_filled.root(), emt_oracle.as_slice(), "EMT n={n} k={k}");
-                    assert_eq!(emt_filled.tree_size(), n);
-                    assert_eq!(emt_filled.kind(), FillKind::Emt);
+                    let sealed = gapless_sealed(&data, k).await;
+                    let oracle = from_scratch_root(&data, k).await;
+                    let filled = fill(&sealed, 0, &h, &data, &hashers)
+                        .expect("gapless data verifies against the binding root");
+                    assert_eq!(filled.root(), oracle.as_slice(), "n={n} k={k}");
+                    assert_eq!(filled.tree_size(), n);
                 }
             }
         });
@@ -560,7 +481,7 @@ mod tests {
             let mut forged = data.clone();
             forged[3] = b"forged".to_vec();
             assert_eq!(
-                fill(&sealed, 0, &h, &forged, FillKind::Eml, &hashers),
+                fill(&sealed, 0, &h, &forged, &hashers),
                 Err(FillError::BindingRootMismatch { alg_id: 0 })
             );
         });
@@ -580,7 +501,7 @@ mod tests {
             let sealed = gapless_sealed(&data, 2).await;
 
             assert_eq!(
-                fill(&sealed, 0, &h, &data[..4], FillKind::Eml, &hashers),
+                fill(&sealed, 0, &h, &data[..4], &hashers),
                 Err(FillError::LeafCountMismatch {
                     committed: 6,
                     supplied: 4
@@ -589,7 +510,7 @@ mod tests {
             let mut long = data.clone();
             long.push(b"extra".to_vec());
             assert_eq!(
-                fill(&sealed, 0, &h, &long, FillKind::Eml, &hashers),
+                fill(&sealed, 0, &h, &long, &hashers),
                 Err(FillError::LeafCountMismatch {
                     committed: 6,
                     supplied: 7
@@ -606,7 +527,7 @@ mod tests {
             let data = leaves(4);
             let sealed = gapless_sealed(&data, 2).await;
             assert_eq!(
-                fill(&sealed, 9, &h, &data, FillKind::Eml, &hashers),
+                fill(&sealed, 9, &h, &data, &hashers),
                 Err(FillError::UnknownAlgorithm(9))
             );
         });
@@ -622,7 +543,7 @@ mod tests {
             let data: Vec<Vec<u8>> = Vec::new();
             let sealed = gapless_sealed(&data, 2).await;
             assert_eq!(
-                fill(&sealed, 0, &h, &data, FillKind::Eml, &hashers),
+                fill(&sealed, 0, &h, &data, &hashers),
                 Err(FillError::UnknownAlgorithm(0))
             );
         });
@@ -651,8 +572,8 @@ mod tests {
             let hashers: [(u64, &dyn Hasher); 2] = [(0, &h), (1, &h)];
             // Both algorithms were active from genesis over the same data, so
             // both rebuild to the same member root and bind correctly.
-            let f0 = fill(&sealed, 0, &h, &data, FillKind::Eml, &hashers).unwrap();
-            let f1 = fill(&sealed, 1, &h, &data, FillKind::Emt, &hashers).unwrap();
+            let f0 = fill(&sealed, 0, &h, &data, &hashers).unwrap();
+            let f1 = fill(&sealed, 1, &h, &data, &hashers).unwrap();
             assert_eq!(f0.root(), f1.root());
         });
     }

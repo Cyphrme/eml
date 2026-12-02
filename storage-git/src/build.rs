@@ -42,11 +42,11 @@ use gix::objs::tree::EntryKind;
 use polydigest::WriteOp;
 
 use crate::error::GitStorageError as Error;
-use crate::gitutil;
 use crate::layout::{
-    self, TOP_LEVEL_EPOCHS, TOP_LEVEL_LEAVES, TOP_LEVEL_META, TOP_LEVEL_NODES, hex2, hex16,
-    trimmed_key_segments,
+    self, TOP_LEVEL_EPOCHS, TOP_LEVEL_KEYED, TOP_LEVEL_LEAVES, TOP_LEVEL_META, TOP_LEVEL_NODES,
+    hex2, hex16, keyed_segments, trimmed_key_segments,
 };
+use crate::{gitutil, read};
 
 /// A top-level `roots` section this layer never writes, but may have
 /// inherited from a tree a pre-removal version of this crate committed
@@ -91,19 +91,27 @@ pub(crate) struct OldState {
     pub has_leaves: bool,
 }
 
-fn node_path(alg_id: u64, height: u32, left: u64) -> String {
-    let mut segs = vec![
-        TOP_LEVEL_NODES.to_string(),
-        hex16(alg_id),
-        hex2(u64::from(height)),
-    ];
+/// The tree path of a node, or `InvalidOperation` for a height that does not
+/// fit the layout's two hex digits. A perfect subtree of arity `>= 2` over a
+/// `u64` log is at most height 63, so no real node is rejected.
+fn node_path(alg_id: u64, height: u32, left: u64) -> Result<String, Error> {
+    let height = u8::try_from(height).map_err(|_| {
+        Error::InvalidOperation(format!("node height {height} exceeds the layout's 255"))
+    })?;
+    let mut segs = vec![TOP_LEVEL_NODES.to_string(), hex16(alg_id), hex2(height)];
     segs.extend(trimmed_key_segments(left));
-    segs.join("/")
+    Ok(segs.join("/"))
 }
 
 fn leaf_path(index: u64) -> String {
     let mut segs = vec![TOP_LEVEL_LEAVES.to_string()];
     segs.extend(trimmed_key_segments(index));
+    segs.join("/")
+}
+
+fn keyed_path(key: &[u8]) -> String {
+    let mut segs = vec![TOP_LEVEL_KEYED.to_string()];
+    segs.extend(keyed_segments(key));
     segs.join("/")
 }
 
@@ -225,7 +233,7 @@ pub(crate) fn apply(
                     let node_blob = gitutil::write_blob(repo, n.hash)?;
                     editor
                         .upsert(
-                            node_path(n.alg_id, n.height, n.left).as_str(),
+                            node_path(n.alg_id, n.height, n.left)?.as_str(),
                             EntryKind::Blob,
                             node_blob,
                         )
@@ -244,7 +252,7 @@ pub(crate) fn apply(
                     let node_blob = gitutil::write_blob(repo, n.hash)?;
                     editor
                         .upsert(
-                            node_path(n.alg_id, n.height, n.left).as_str(),
+                            node_path(n.alg_id, n.height, n.left)?.as_str(),
                             EntryKind::Blob,
                             node_blob,
                         )
@@ -278,7 +286,7 @@ pub(crate) fn apply(
                     let node_blob = gitutil::write_blob(repo, n.hash)?;
                     editor
                         .upsert(
-                            node_path(n.alg_id, n.height, n.left).as_str(),
+                            node_path(n.alg_id, n.height, n.left)?.as_str(),
                             EntryKind::Blob,
                             node_blob,
                         )
@@ -313,13 +321,35 @@ pub(crate) fn apply(
                         let node_blob = gitutil::write_blob(repo, n.hash)?;
                         editor
                             .upsert(
-                                node_path(n.alg_id, n.height, n.left).as_str(),
+                                node_path(n.alg_id, n.height, n.left)?.as_str(),
                                 EntryKind::Blob,
                                 node_blob,
                             )
                             .map_err(git_err)?;
                     }
                     registered_this_batch.insert(seed.alg_id);
+                }
+            },
+            WriteOp::PutKeyed { key, value } => {
+                let blob = gitutil::write_blob(repo, value)?;
+                editor
+                    .upsert(keyed_path(key).as_str(), EntryKind::Blob, blob)
+                    .map_err(git_err)?;
+            },
+            WriteOp::DeleteKeyed { key } => {
+                editor.remove(keyed_path(key).as_str()).map_err(git_err)?;
+            },
+            WriteOp::ExpectKeyed { key, value } => {
+                // Against the tree as it stood before this call, not the
+                // editor's in-progress state: a precondition on the store.
+                let held = match old.tree {
+                    Some(tree) => read::get_keyed(repo, tree, key)?,
+                    None => None,
+                };
+                if held.as_deref() != *value {
+                    return Err(invalid(format!(
+                        "keyed record {key:02x?} does not hold the expected value"
+                    )));
                 }
             },
         }

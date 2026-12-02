@@ -11,10 +11,7 @@
 //!
 //! [`polydigest`]'s append-only surface is re-exported, so a consumer reaches
 //! the library through `eml::*` (plus the [`storage`] and [`proof`] module
-//! paths). The combinator's mutable-tree peer -- `EpochTree`, its
-//! `CmtConfig`/`CmtError`/`CmtResult`, and the cmt rebalanced-tree topology --
-//! is deliberately not re-exported here: that facade is the separate `emt`
-//! crate, not `eml`. The instantiation's only opinion is the arity: the
+//! paths). The instantiation's only opinion is the arity: the
 //! [`config`] preset and [`new`]/[`from_storage`] constructors fix `k = 2`,
 //! while the re-exported [`NaryMerkleLog`] still accepts any [`TreeConfig`]
 //! for callers that need a different arity.
@@ -24,11 +21,11 @@
 // `storage::MemoryStorageError` that way, and polydigest documents
 // `eml::proof::*` as the supported path to its append-only proof surface.
 pub use polydigest::{
-    AlgorithmMetas, AlgorithmSeed, AuditPayload, BindingProof, BoundSnapshot, ClaimedLeaf,
-    ConsistencyProof, CouplingProof, Epochs, FillError, FillKind, FilledTree, Hasher,
-    InclusionProof, LeafProof, LogError, LogKind, LogResult, MemoryStorage, Meta, NaryMerkleLog,
-    NodeWrite, NullRun, ProofStep, RunExtent, Seal, Sealed, SkeletonStep, SnapshotProof, Storage,
-    Subtree, TreeConfig, TrustedBindingRoot, VerifierConfig, WriteOp, all_null_runs, bag_peaks,
+    AlgorithmMetas, AlgorithmSeed, Arity, AuditPayload, BindingProof, BoundSnapshot, ClaimedLeaf,
+    ConsistencyProof, CouplingProof, Epochs, FillError, FilledTree, Hasher, InclusionProof,
+    LeafProof, LogError, LogKind, LogResult, MemoryStorage, Meta, NaryMerkleLog, NodeWrite,
+    NullRun, ProofStep, RunExtent, Seal, Sealed, SkeletonStep, SnapshotProof, Storage, Subtree,
+    TreeConfig, TrustedBindingRoot, VerifierConfig, WriteOp, all_null_runs, bag_peaks,
     combined_root, committed_active_algs, committed_active_at, constant_time_eq, count_leaves,
     evaluate, fill, frontier_for_size, hasher, mountain_skeleton, mr, nary_mr, null_digest,
     null_runs_are_trivial, null_runs_for_alg, proof, reconstruct_consistency_roots,

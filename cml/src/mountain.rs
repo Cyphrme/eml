@@ -12,7 +12,7 @@
 //!
 //! The peaks are bagged with the **established fold**: repeatedly group the
 //! rightmost `k` into one [`nary_mr`](spine::nary_mr) node, exactly the shape the
-//! structural `fold_frontier` and `cmt::shape::build` produce. So [`bag_peaks`]
+//! structural `fold_frontier` produces. So [`bag_peaks`]
 //! is byte-identical to that fold at every arity, and the MMR commitment **root
 //! is unchanged** from the pre-MMR log — durability is bought entirely in the
 //! *proof*, not by re-rooting the commitment.
@@ -45,10 +45,9 @@
 //! it to the member root, and [`mountain_skeleton`] walks it to the per-step
 //! `(position, sibling_count)` skeleton the [`spine`] verifier pins a proof
 //! against. Deriving both from one shape is what keeps the producer's fold and
-//! the verifier's skeleton in lockstep (the same discipline `cmt::shape` uses for
-//! the rebalanced tree).
+//! the verifier's skeleton in lockstep.
 
-use spine::{Hasher, ProofStep, SkeletonStep, fold_frontier, frontier_for_size, nary_mr};
+use spine::{Arity, Hasher, ProofStep, SkeletonStep, fold_frontier, frontier_for_size, nary_mr};
 
 /// One node of the bag tree.
 ///
@@ -69,8 +68,8 @@ pub enum BagNode {
 /// for an empty peak set (a non-empty log always has at least one peak).
 ///
 /// The peaks are grouped by repeatedly folding the **rightmost `k`** into one bag
-/// node — the same shape `cmt::shape::build` produces — so `bag_peaks` over
-/// this shape is byte-identical to that fold at every arity, and the MMR
+/// node — the same shape the structural `fold_frontier` produces — so
+/// `bag_peaks` over this shape is byte-identical to that fold at every arity, and the MMR
 /// commitment **root is unchanged** from the pre-MMR log. Durability does not
 /// come from the bag's associativity; it comes from what the *proof* points at
 /// (prove-to-peak), so the bag stays the established fold and only the inclusion
@@ -80,14 +79,9 @@ pub enum BagNode {
 /// wrapper); `2..=k` or more peaks fold rightmost-`k` until one root bag node
 /// remains.
 #[must_use]
-pub fn bag_shape(peak_count: usize, k: usize) -> Option<BagNode> {
-    if peak_count == 0 {
-        return None;
-    }
+pub fn bag_shape(peak_count: usize, k: Arity) -> Option<BagNode> {
     let frontier: Vec<BagNode> = (0..peak_count).map(BagNode::Peak).collect();
-    Some(fold_frontier(frontier, k, |chunk| {
-        BagNode::Bag(chunk.to_vec())
-    }))
+    fold_frontier(frontier, k, |chunk| BagNode::Bag(chunk.to_vec()))
 }
 
 /// Bag a frontier's peaks into the single member root under `hasher`.
@@ -96,14 +90,19 @@ pub fn bag_shape(peak_count: usize, k: usize) -> Option<BagNode> {
 /// single peak promotes to itself; an empty peak set is the empty-tree root
 /// (`hasher.empty()`).
 #[must_use]
-pub fn bag_peaks(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: u64) -> Vec<u8> {
-    match bag_shape(peaks.len(), k as usize) {
+pub fn bag_peaks(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: Arity) -> Vec<u8> {
+    match bag_shape(peaks.len(), k) {
         None => hasher.empty(),
         Some(shape) => eval_bag(hasher, &shape, peaks),
     }
 }
 
 /// Evaluate a bag shape to its digest, reading peak digests from `peaks`.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "every BagNode::Peak index comes from bag_shape(peaks.len(), ..) in the same call, \
+              so it is in range"
+)]
 fn eval_bag(hasher: &dyn Hasher, node: &BagNode, peaks: &[Vec<u8>]) -> Vec<u8> {
     match node {
         BagNode::Peak(f_idx) => peaks[*f_idx].clone(),
@@ -129,9 +128,9 @@ fn eval_bag(hasher: &dyn Hasher, node: &BagNode, peaks: &[Vec<u8>]) -> Vec<u8> {
 /// [`mountain_skeleton`]. Returns an empty path when the peak is the sole peak
 /// (it promotes directly to the root).
 #[must_use]
-pub fn bag_path(peaks: &[Vec<u8>], f_idx: usize, hasher: &dyn Hasher, k: u64) -> Vec<ProofStep> {
+pub fn bag_path(peaks: &[Vec<u8>], f_idx: usize, hasher: &dyn Hasher, k: Arity) -> Vec<ProofStep> {
     let mut steps = Vec::new();
-    if let Some(shape) = bag_shape(peaks.len(), k as usize) {
+    if let Some(shape) = bag_shape(peaks.len(), k) {
         // Collected root → peak; reverse to peak → root for the leaf → root path.
         descend_bag_path(&shape, f_idx, peaks, hasher, &mut steps);
         steps.reverse();
@@ -152,7 +151,11 @@ fn descend_bag_path(
     match node {
         BagNode::Peak(idx) => *idx == f_idx,
         BagNode::Bag(children) => {
-            let Some(position) = children.iter().position(|c| covers_peak(c, f_idx)) else {
+            let Some((position, child)) = children
+                .iter()
+                .enumerate()
+                .find(|(_, c)| covers_peak(c, f_idx))
+            else {
                 return false;
             };
             let siblings: Vec<Vec<u8>> = children
@@ -162,7 +165,7 @@ fn descend_bag_path(
                 .map(|(_, c)| eval_bag(hasher, c, peaks))
                 .collect();
             out.push(ProofStep { siblings, position });
-            descend_bag_path(&children[position], f_idx, peaks, hasher, out)
+            descend_bag_path(child, f_idx, peaks, hasher, out)
         },
     }
 }
@@ -181,10 +184,8 @@ fn descend_bag_path(
 /// internally.
 #[must_use]
 pub fn mountain_skeleton(k: u64, tree_size: u64, index: u64) -> Option<Vec<SkeletonStep>> {
-    if !spine::ARITY_RANGE.contains(&k) {
-        return None;
-    }
-    let coords = frontier_for_size(tree_size, k);
+    let k_arity = Arity::new(k)?;
+    let coords = frontier_for_size(tree_size, k_arity);
     if coords.is_empty() {
         return None;
     }
@@ -216,7 +217,7 @@ pub fn mountain_skeleton(k: u64, tree_size: u64, index: u64) -> Option<Vec<Skele
     }
 
     // bagPath: the bag-node steps from the mountain's peak up to the root.
-    let shape = bag_shape(coords.len(), k_usize)?;
+    let shape = bag_shape(coords.len(), k_arity)?;
     bag_path_steps(&shape, f_idx, &mut steps);
 
     Some(steps)
@@ -244,15 +245,18 @@ fn descend_bag(node: &BagNode, target: usize, out: &mut Vec<SkeletonStep>) -> bo
     match node {
         BagNode::Peak(f_idx) => *f_idx == target,
         BagNode::Bag(children) => {
-            let position = children.iter().position(|c| covers_peak(c, target));
-            let Some(position) = position else {
+            let Some((position, child)) = children
+                .iter()
+                .enumerate()
+                .find(|(_, c)| covers_peak(c, target))
+            else {
                 return false;
             };
             out.push(SkeletonStep {
                 position,
                 sibling_count: children.len() - 1,
             });
-            descend_bag(&children[position], target, out)
+            descend_bag(child, target, out)
         },
     }
 }
@@ -269,6 +273,10 @@ fn covers_peak(node: &BagNode, target: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    fn ar(k: u64) -> spine::Arity {
+        spine::Arity::new(k).expect("valid test arity")
+    }
+
     use sha2::{Digest, Sha256};
 
     use super::*;
@@ -305,7 +313,7 @@ mod tests {
     #[test]
     fn single_peak_promotes() {
         let peak = vec![0xAB; 32];
-        assert_eq!(bag_peaks(&H, std::slice::from_ref(&peak), 2), peak);
+        assert_eq!(bag_peaks(&H, std::slice::from_ref(&peak), ar(2)), peak);
         // And its skeleton has no bag steps for a singleton tree.
         assert_eq!(mountain_skeleton(2, 1, 0), Some(vec![]));
     }
@@ -317,7 +325,7 @@ mod tests {
         // k=2, 4 peaks: repeatedly group the rightmost 2 →
         // H(P0, H(P1, H(P2, P3))). (At k=2 this coincides with a right-recursive
         // fold, which is why the binary root is unchanged from the pre-MMR log.)
-        let shape = bag_shape(4, 2).unwrap();
+        let shape = bag_shape(4, ar(2)).unwrap();
         let expected = BagNode::Bag(vec![
             BagNode::Peak(0),
             BagNode::Bag(vec![
@@ -336,7 +344,7 @@ mod tests {
         let inner = nary_mr(&H, &[peaks[2].as_slice(), peaks[3].as_slice()]);
         let mid = nary_mr(&H, &[peaks[1].as_slice(), inner.as_slice()]);
         let expected = nary_mr(&H, &[peaks[0].as_slice(), mid.as_slice()]);
-        assert_eq!(bag_peaks(&H, &peaks, 2), expected);
+        assert_eq!(bag_peaks(&H, &peaks, ar(2)), expected);
     }
 
     /// k-ary: with k=3 and 5 peaks, level 0 holds P0,P1 + bag(P2..P5);
@@ -345,7 +353,7 @@ mod tests {
     fn bag_shape_kary() {
         // k=3, 4 peaks — a case where rightmost-k grouping differs from a
         // right-recursive fold: group the rightmost 3 → H(P0, H(P1, P2, P3)).
-        let shape = bag_shape(4, 3).unwrap();
+        let shape = bag_shape(4, ar(3)).unwrap();
         let expected = BagNode::Bag(vec![
             BagNode::Peak(0),
             BagNode::Bag(vec![BagNode::Peak(1), BagNode::Peak(2), BagNode::Peak(3)]),
@@ -396,15 +404,15 @@ mod tests {
     fn prove_to_peak_then_bag_verifies() {
         for m in 1..=12usize {
             let ps = peaks(m);
-            let root = bag_peaks(&H, &ps, 2);
+            let root = bag_peaks(&H, &ps, ar(2));
             for (f_idx, peak) in ps.iter().enumerate() {
-                let path = bag_path(&ps, f_idx, &H, 2);
+                let path = bag_path(&ps, f_idx, &H, ar(2));
                 // The bag skeleton for a peak: take the full skeleton of a tree
                 // whose mountain decomposition is exactly `m` height-0 peaks (a
                 // size-`m` tree at k=… would not give m singleton peaks, so build
                 // the skeleton directly from the bag shape instead).
                 let mut sk = Vec::new();
-                bag_path_steps(&bag_shape(m, 2).unwrap(), f_idx, &mut sk);
+                bag_path_steps(&bag_shape(m, ar(2)).unwrap(), f_idx, &mut sk);
                 assert!(
                     spine::verify_inclusion(&H, peak, &sk, &path, &root),
                     "m={m} f_idx={f_idx}: prove-to-peak+bag must verify"
@@ -453,10 +461,10 @@ mod tests {
             assert_eq!(ps_n[f_idx], ps_n1[f_idx]);
 
             // Issued at size m: verifies against the size-m root.
-            let root_n = bag_peaks(&H, &ps_n, 2);
-            let path_n = bag_path(&ps_n, f_idx, &H, 2);
+            let root_n = bag_peaks(&H, &ps_n, ar(2));
+            let path_n = bag_path(&ps_n, f_idx, &H, ar(2));
             let mut sk_n = Vec::new();
-            bag_path_steps(&bag_shape(m, 2).unwrap(), f_idx, &mut sk_n);
+            bag_path_steps(&bag_shape(m, ar(2)).unwrap(), f_idx, &mut sk_n);
             assert!(spine::verify_inclusion(
                 &H,
                 &ps_n[f_idx],
@@ -467,10 +475,10 @@ mod tests {
 
             // After append: the SAME peak, with a re-derived bagPath, verifies
             // against the size-(m+1) root.
-            let root_n1 = bag_peaks(&H, &ps_n1, 2);
-            let path_n1 = bag_path(&ps_n1, f_idx, &H, 2);
+            let root_n1 = bag_peaks(&H, &ps_n1, ar(2));
+            let path_n1 = bag_path(&ps_n1, f_idx, &H, ar(2));
             let mut sk_n1 = Vec::new();
-            bag_path_steps(&bag_shape(m + 1, 2).unwrap(), f_idx, &mut sk_n1);
+            bag_path_steps(&bag_shape(m + 1, ar(2)).unwrap(), f_idx, &mut sk_n1);
             assert!(
                 spine::verify_inclusion(&H, &ps_n1[f_idx], &sk_n1, &path_n1, &root_n1),
                 "m={m}: a witness for the oldest peak must survive an append"

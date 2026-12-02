@@ -11,7 +11,7 @@
 //! view's epoch intervals are read locally only to project a coordinate's
 //! null/active value, never to bind a cross-tree timeline.
 
-use spine::{Hasher, frontier_for_size, nary_mr};
+use spine::{Arity, Hasher, frontier_for_size, nary_mr};
 
 use crate::consistency::ProofStep;
 use crate::error::{Error, Result};
@@ -226,8 +226,17 @@ pub fn epochs_at_size(epochs: &[(u64, u64)], size: u64) -> Option<Vec<(u64, u64)
 /// Compute the member root from an algorithm's in-memory frontier — the MMR
 /// backward-bag of its frontier peaks under its own hash.
 #[must_use]
-pub fn compute_root(view: &AlgView, k: usize) -> Vec<u8> {
-    bag_peaks(view.hasher.as_ref(), &view.frontier, k as u64)
+pub fn compute_root(view: &AlgView, k: Arity) -> Vec<u8> {
+    bag_peaks(view.hasher.as_ref(), &view.frontier, k)
+}
+
+/// Validate a caller-supplied arity at the engine boundary, so the structural
+/// primitives below receive a type that cannot name a non-terminating fold.
+fn checked_arity<E>(alg_id: u64, arity: u64) -> Result<Arity, E> {
+    Arity::new(arity).ok_or_else(|| Error::Corrupted {
+        alg_id,
+        reason: format!("arity {arity} is outside the valid range 2..=256"),
+    })
 }
 
 /// One step of the base-k frontier carry for a single algorithm view.
@@ -239,7 +248,8 @@ pub fn compute_root(view: &AlgView, k: usize) -> Vec<u8> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Corrupted`] if the frontier or coordinate stack underflows
+/// Returns [`Error::Corrupted`] if `arity` is outside `2..=256` (before the view
+/// is touched), or if the frontier or coordinate stack underflows
 /// during a reduction — a structural invariant break, never expected for a
 /// well-formed view.
 pub fn carry<E>(
@@ -250,10 +260,10 @@ pub fn carry<E>(
     arity: u64,
     out_nodes: &mut Vec<(u64, u64, u32, Vec<u8>)>,
 ) -> Result<(), E> {
+    let merges = reduction_count(count, checked_arity(alg_id, arity)?);
     view.frontier.push(digest);
     view.frontier_coords.push((count, 0));
 
-    let merges = reduction_count(count, arity);
     for _ in 0..merges {
         let mut children = Vec::with_capacity(arity as usize);
         let mut coords = Vec::with_capacity(arity as usize);
@@ -272,8 +282,13 @@ pub fn carry<E>(
         let child_refs: Vec<&[u8]> = children.iter().map(|c| c.as_slice()).collect();
         let parent = nary_mr(view.hasher.as_ref(), &child_refs);
 
-        let parent_left_index = coords[0].0;
-        let parent_height = coords[0].1 + 1;
+        let Some(&(parent_left_index, child_height)) = coords.first() else {
+            return Err(Error::Corrupted {
+                alg_id,
+                reason: "reduction produced no children".to_string(),
+            });
+        };
+        let parent_height = child_height + 1;
 
         if parent != view.hasher.null() {
             out_nodes.push((alg_id, parent_left_index, parent_height, parent.clone()));
@@ -367,7 +382,8 @@ pub async fn inclusion_proof<R: NodeReader>(
     }
 
     let k = arity;
-    let coords = frontier_for_size(tree_size, k);
+    let ka = checked_arity(alg_id, arity)?;
+    let coords = frontier_for_size(tree_size, ka);
 
     let mut target_f_idx = None;
     for (f_idx, &(left, height)) in coords.iter().enumerate() {
@@ -398,21 +414,25 @@ pub async fn inclusion_proof<R: NodeReader>(
 
     // bagPath: lift the leaf's mountain peak through the backward-bag to the
     // root. peakPath (above) is the durable prefix; this is the re-derived suffix.
-    let bag = bag_path(&peaks, f_idx, view.hasher.as_ref(), arity);
+    let bag = bag_path(&peaks, f_idx, view.hasher.as_ref(), ka);
     path.extend(bag);
 
     // The MMR commitment topology is owned by the `mountain` module; generation
     // must emit exactly the skeleton the verifier will check against. This holds
     // by construction — the pin guards against the producer and verifier drifting.
-    debug_assert!(
-        mountain_skeleton(k, tree_size, index).is_some_and(|skeleton| {
-            skeleton.len() == path.len()
-                && path.iter().zip(skeleton.iter()).all(|(step, shape)| {
-                    step.position == shape.position && step.siblings.len() == shape.sibling_count
-                })
-        }),
-        "generated inclusion proof must match the canonical mountain skeleton"
-    );
+    let matches_skeleton = mountain_skeleton(k, tree_size, index).is_some_and(|skeleton| {
+        skeleton.len() == path.len()
+            && path.iter().zip(skeleton.iter()).all(|(step, shape)| {
+                step.position == shape.position && step.siblings.len() == shape.sibling_count
+            })
+    });
+    if !matches_skeleton {
+        return Err(Error::Corrupted {
+            alg_id,
+            reason: "generated inclusion proof does not match the canonical mountain skeleton"
+                .to_string(),
+        });
+    }
 
     Ok(Some(crate::consistency::InclusionProof { path }))
 }
@@ -467,7 +487,8 @@ pub async fn consistency_proof<R: NodeReader>(
     }
 
     let k = arity;
-    let old_coords = frontier_for_size(old_size, k);
+    let ka = checked_arity(alg_id, arity)?;
+    let old_coords = frontier_for_size(old_size, ka);
     let &(boundary_left, boundary_height) = old_coords.last().ok_or_else(|| Error::Corrupted {
         alg_id,
         reason: "empty old_coords for non-zero old_size".to_string(),
@@ -476,7 +497,7 @@ pub async fn consistency_proof<R: NodeReader>(
     let start_hash =
         get_node_hash(reader, view, alg_id, boundary_left, boundary_height, arity).await?;
 
-    let new_coords = frontier_for_size(new_size, k);
+    let new_coords = frontier_for_size(new_size, ka);
     let mut target_new_f_idx = None;
     for (f_idx, &(new_left, new_height)) in new_coords.iter().enumerate() {
         let cap = k.pow(new_height);
@@ -524,21 +545,23 @@ pub async fn consistency_proof<R: NodeReader>(
     // Producer/verifier lockstep: the emitted path must match the boundary
     // mountain's slice of the canonical skeleton the verifier pins against — the
     // climb steps at heights `[boundary_height, new_height)`.
-    debug_assert!(
-        mountain_skeleton(k, new_size, boundary_left).is_some_and(|skeleton| {
-            let (bh, nh) = (boundary_height as usize, height as usize);
-            skeleton.len() >= nh
-                && skeleton[bh..nh].len() == peak_path.len()
-                && peak_path
-                    .iter()
-                    .zip(&skeleton[bh..nh])
-                    .all(|(step, shape)| {
-                        step.position == shape.position
-                            && step.siblings.len() == shape.sibling_count
-                    })
-        }),
-        "generated consistency peak_path must match the canonical mountain skeleton"
-    );
+    let matches_skeleton = mountain_skeleton(k, new_size, boundary_left).is_some_and(|skeleton| {
+        let (bh, nh) = (boundary_height as usize, height as usize);
+        skeleton.get(bh..nh).is_some_and(|climb| {
+            climb.len() == peak_path.len()
+                && peak_path.iter().zip(climb).all(|(step, shape)| {
+                    step.position == shape.position && step.siblings.len() == shape.sibling_count
+                })
+        })
+    });
+    if !matches_skeleton {
+        return Err(Error::Corrupted {
+            alg_id,
+            reason: "generated consistency peak_path does not match the canonical mountain \
+                     skeleton"
+                .to_string(),
+        });
+    }
 
     Ok(Some(crate::consistency::ConsistencyProof {
         boundary_hash: start_hash,
@@ -626,7 +649,8 @@ pub async fn root_for_at<R: NodeReader>(
         return Ok(view.hasher.empty());
     }
 
-    let coords = frontier_for_size(alg_size, arity);
+    let ka = checked_arity(alg_id, arity)?;
+    let coords = frontier_for_size(alg_size, ka);
 
     let mut frontier = Vec::with_capacity(coords.len());
     for &(left, height) in &coords {
@@ -634,7 +658,7 @@ pub async fn root_for_at<R: NodeReader>(
         frontier.push(hash);
     }
 
-    Ok(bag_peaks(view.hasher.as_ref(), &frontier, arity))
+    Ok(bag_peaks(view.hasher.as_ref(), &frontier, ka))
 }
 
 /// Gather an algorithm's frontier peaks at `size` — the digests of the perfect
@@ -652,7 +676,7 @@ pub async fn frontier_peaks<R: NodeReader>(
     size: u64,
     arity: u64,
 ) -> Result<Vec<Vec<u8>>, R::Error> {
-    let coords = frontier_for_size(size, arity);
+    let coords = frontier_for_size(size, checked_arity(alg_id, arity)?);
     let mut peaks = Vec::with_capacity(coords.len());
     for &(left, height) in &coords {
         peaks.push(peak_at(reader, view, alg_id, left, height, arity).await?);
@@ -748,7 +772,7 @@ pub async fn reconstruct_view<R: NodeReader>(
         return Ok(view);
     }
 
-    let coords = frontier_for_size(tree_size, arity);
+    let coords = frontier_for_size(tree_size, checked_arity(alg_id, arity)?);
     let mut frontier = Vec::with_capacity(coords.len());
     for &(left, height) in &coords {
         let cap = arity.pow(height);
@@ -912,7 +936,8 @@ where
             }
             Ok((hash, mixed_nodes))
         } else {
-            let coords = frontier_for_size(size, k);
+            let ka = checked_arity(alg_id, k)?;
+            let coords = frontier_for_size(size, ka);
             let mut component_hashes = Vec::with_capacity(coords.len());
             let mut mixed_nodes = Vec::new();
             for &(part_left, part_height) in &coords {
@@ -937,7 +962,7 @@ where
             // A non-perfect range's root is the backward-bag of its perfect
             // frontier components — the same MMR commitment cml uses everywhere,
             // so a reconstructed subtree root agrees with a from-scratch build.
-            let root = bag_peaks(view.hasher.as_ref(), &component_hashes, k);
+            let root = bag_peaks(view.hasher.as_ref(), &component_hashes, ka);
             Ok((root, mixed_nodes))
         }
     })

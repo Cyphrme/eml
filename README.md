@@ -16,23 +16,22 @@ instantiations.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ L4 — EML / EMT — the instantiations (where "Epoch" lives)           eml/emt  │
-│   EML = polydigest(canonical-ml) @ k=2, arbitrary subtrees               │
-│   EMT = polydigest(canonical-mt) @ k=2 — the mutable peer               │
+│ L4 — EML — the instantiation (where "Epoch" lives)                      eml   │
+│   EML = polydigest(canonical-ml) @ k=2, arbitrary subtrees                    │
 └───────────────────────────────┬────────────────────────────────────────────────┘
                                  │  instantiate at k=2
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ L3 — the combinator                                             polydigest    │
-│   lifts canonical-ml or canonical-mt across N algorithms over one substrate:   │
+│   lifts canonical-ml across N algorithms over one substrate:                   │
 │   activation timeline · null-run-extents · binding root · binding proof         │
 └───────────────────────────────┬────────────────────────────────────────────────┘
               ┌──────────────────┴───────────────────┐
 ┌─────────────▼──────────────────┐      ┌─────────────▼──────────────────┐
-│ L2 — canonical-ml              │      │ L2 — canonical-mt              │
-│  Canonical Merkle Log           │      │  Canonical Merkle Tree          │
-│  append-only, single-algorithm  │      │  mutable, single-algorithm      │
-│  frontier carry · consistency   │      │  set / get; path-recompute      │
-│  seal → Snapshot · filling base │      │  per-node multi-hash add        │
+│ L2 — canonical-ml              │      │ L2 — canonical-kt              │
+│  Canonical Merkle Log           │      │  Canonical Keyed Tree           │
+│  append-only, single-algorithm  │      │  mutable, keyed, multi-family   │
+│  frontier carry · consistency   │      │  key → payload; node records    │
+│  seal → Snapshot · filling base │      │  in a store; one path per change│
 └─────────────┬──────────────────┘      └─────────────┬──────────────────┘
               └──────────────────┬───────────────────┘
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -48,15 +47,18 @@ proof spine, the `Hasher` seam, inclusion and leaf proofs, the general structura
 `Seal`, and an opaque metadata channel. It is **epoch-free** and depends on
 nothing. The structural uniqueness theorem is the central proof payoff.
 
-**canonical-ml** (Canonical Merkle Log) and **canonical-mt** (Canonical Merkle Tree) 
-are the two single-algorithm engineering libraries over the Spine. canonical-ml 
-is append-only: it owns the frontier carry, append-only-prefix consistency proofs, 
-and the structural snapshot. canonical-mt is the mutable peer: `set` / `get` and 
-per-node multi-hash, but no frontier and so no consistency proofs. Both are 
-`k`-generic and epoch-free; neither depends on the other. The one currency they 
-exchange is the spine's `Seal`.
+**canonical-ml** (Canonical Merkle Log) and **canonical-kt** (Canonical Keyed
+Tree) are the two engineering libraries over the Spine. canonical-ml is
+append-only: it owns the frontier carry, append-only-prefix consistency proofs,
+and the structural snapshot. canonical-kt is the mutable peer: it maps byte keys
+to payloads, so an entry's place is decided by its key and a change rehashes one
+path; it keeps one digest tree per hash family and stores its nodes through a
+keyed-record seam. It has no frontier, so no consistency proofs, and a keyed
+tree cannot be sealed into a log. Neither depends on the other, and only
+canonical-ml is lifted by `polydigest`. The design is in
+[`docs/models/keyed-merkle-tree.md`](docs/models/keyed-merkle-tree.md).
 
-**`polydigest`** is the combinator that lifts canonical-ml or canonical-mt across 
+**`polydigest`** is the combinator that lifts canonical-ml across 
 **N algorithms over one shared data substrate**. It is *not* a composition of 
 independent logs — that would duplicate the data and raise per-algorithm cost. The 
 leaf entries live once; each algorithm is a frontier / hash-view over them, so its 
@@ -65,16 +67,14 @@ the structural core deliberately omits: the **activation timeline** (which algor
 is live where), the **null-run-extents** (the one logical count, for cross-tree 
 alignment), and the **binding root** (the atomic multi-tree commitment).
 
-**EML / EMT** (`eml` / `emt`) are the concrete instantiations, fixed at arity
-`k = 2`. **EML** — the Epoch Merkle Log, `polydigest(canonical-ml)` — is the 
-general-purpose append-only log. **EMT** — the Epoch Merkle Tree, `polydigest(canonical-mt)` 
-— is the mutable peer. `k = 2` is a sane default, not an opinion: binary spine 
-traversal is cheaply logarithmic.
+**EML** (`eml`) is the concrete instantiation, fixed at arity `k = 2`: the
+Epoch Merkle Log, `polydigest(canonical-ml)`, a general-purpose append-only
+log. `k = 2` is a sane default, not an opinion: binary spine traversal is
+cheaply logarithmic.
 
 The library is **de-branded**. The deliverable is the crates; the instantiations
-are thin. A consumer composes its own application structures over EML/EMT — for
-example a mutable outer tree with an embedded append-only commit log, joined by the
-spine's opaque subtree embedding; a CT-style build can wrap any `Hasher` with RFC
+are thin. A consumer composes its own application structures over EML and
+canonical-kt; a CT-style build can wrap any `Hasher` with RFC
 9162 prefix bytes — but no consumer-specific crate lives in the library namespace.
 
 ## Key design points
@@ -90,7 +90,7 @@ null-specific: null is just one value that collapses. This pins each layout to
 exactly one root and closes proof malleability. Both primitives are structural —
 they *reduce* the count, tracking nothing.
 
-**The two-count model.** The structural tiers (Spine / CML / CMT) carry the bare
+**The two-count model.** The structural tiers (Spine / CML) carry the bare
 *reduced* count and commit nothing. The only thing ever counted is the
 **null-run-extent**, retained solely for cross-tree alignment — and it lives only
 at the `polydigest` combinator, because it is the one collapse instance that
