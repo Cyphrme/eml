@@ -3,7 +3,7 @@
 //! Every change recomputes the node for the touched group from the
 //! definition: a group of at most [`BUCKET_CAPACITY`] entries is a bucket,
 //! a larger one an interior node. Split, branch, merge, `bucket_change` and
-//! the compression in `rebuild` are separate functions, each the definition
+//! the compression in `rebuild_node` are separate functions, each the definition
 //! applied to one side of the capacity; the bucket rule selects among them.
 
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use crate::codec::{
     encode_list, shape_key,
 };
 use crate::error::Error;
+use crate::fold::{check, split};
 use crate::{BUCKET_CAPACITY, MAX_KEY_LEN, ROOT_KEY};
 
 type Out<T, R> = Result<T, Error<<R as KeyedReader>::Error>>;
@@ -133,7 +134,7 @@ fn remove_at<T>(v: &mut Vec<T>, i: usize) {
 /// The digest at position `i` of every family's list.
 fn column(lists: &Lists, i: usize) -> Vec<Vec<u8>> {
     // A list is as long as its node's shape: checked when the records are
-    // read, and kept in step by `rebuild`.
+    // read, and kept in step by `rebuild_node`.
     lists
         .iter()
         .map(|l| l.get(i).cloned().unwrap_or_default())
@@ -499,6 +500,55 @@ impl Tree {
         Ok(())
     }
 
+    /// Replace the tree held in `store` with the one `entries` define, in
+    /// ascending key order: afterwards the store holds exactly the records
+    /// of a tree built from `entries` alone, and no record of what was there
+    /// before. The whole change is computed first and written as one atomic
+    /// batch through `store` (one handle: it is read and written), so a
+    /// failure, or a root record that moved, leaves the store byte for byte
+    /// as it was and the old tree whole. Families stay as they are. The
+    /// batch holds every record of both trees, so memory is the size of the
+    /// tree.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Store`], [`Error::Corrupt`]; [`Error::KeyTooLong`],
+    /// [`Error::PayloadTooLong`], [`Error::DuplicateKey`] and
+    /// [`Error::Unsorted`] as for [`crate::fold`], with nothing written.
+    pub async fn rebuild<S, I, K, V>(&mut self, store: &mut S, entries: I) -> Out<(), S>
+    where
+        S: KeyedReader + BatchSink<Error = <S as KeyedReader>::Error>,
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<[u8]>,
+        V: AsRef<[u8]>,
+    {
+        let entries: Vec<(K, V)> = entries.into_iter().collect();
+        check(&entries)?;
+        let mut b = self.batch();
+        let mut stack = self.start();
+        while let Some(p) = stack.pop() {
+            if let Shape::Interior { kids, .. } = walk_shape(&*store, &p).await? {
+                stack.extend(kids.into_iter().rev().map(|k| k.prefix));
+            }
+            self.drop_node(&mut b, &p);
+        }
+        // A record the new tree also holds is put after its delete, which
+        // cancels the delete.
+        let top = (!entries.is_empty()).then(|| self.build_group(&mut b, &[], &entries));
+        b.root.count = top.as_ref().map_or(0, |r| r.count);
+        b.root.prefix = top.as_ref().map_or_else(Vec::new, |r| r.prefix.clone());
+        b.root.digests = top.map_or_else(Vec::new, |r| r.digests);
+        b.put_root();
+        let root = b.root.clone();
+        let current = b.current().map(<[u8]>::to_vec);
+        store.write(b).await.map_err(Error::Store)?;
+        // Records of the old tree may be cached; the new tree's reload.
+        self.cache = Cache::new(self.cfg.cache_bytes);
+        self.root = root;
+        self.root_bytes = current;
+        Ok(())
+    }
+
     /// Remove family `alg`: one atomic write takes it out of the root record,
     /// then its digest records are deleted through `store`, one handle for
     /// reading and writing, in batches of at
@@ -763,6 +813,35 @@ impl Tree {
         self.interior(b, &q, own, kids)
     }
 
+    /// The node the definition gives an ascending `group` stored at `group`'s
+    /// prefix, and every node below it, written into `b`.
+    fn build_group<K: AsRef<[u8]>, V: AsRef<[u8]>>(
+        &self,
+        b: &mut Batch,
+        at: &[u8],
+        group: &[(K, V)],
+    ) -> Ref {
+        if group.len() <= BUCKET_CAPACITY {
+            let entries: Entries = group
+                .iter()
+                .map(|(k, v)| (k.as_ref().to_vec(), v.as_ref().to_vec()))
+                .collect();
+            let lists = self.leaf_lists(&entries);
+            return self.put_node(b, at, &Shape::Bucket(entries), &lists);
+        }
+        let s = split(group);
+        let q = group
+            .first()
+            .and_then(|(k, _)| k.as_ref().get(..s.shared))
+            .unwrap_or_default();
+        let kids = s
+            .kids
+            .iter()
+            .map(|&(d, g)| (d, self.build_group(b, &[q, &[d]].concat(), g)))
+            .collect();
+        self.interior(b, q, s.own.map(|v| v.as_ref().to_vec()), kids)
+    }
+
     /// `key` does not begin with `old`'s prefix, so the group's keys now
     /// share only a shorter one: a new node there, over `old` and a new
     /// bucket (or `key` itself, when it is that prefix).
@@ -875,7 +954,7 @@ impl Tree {
 
     /// Recompute an interior node after one change below or at it, and say
     /// what the group above it is now.
-    async fn rebuild<R: KeyedReader>(
+    async fn rebuild_node<R: KeyedReader>(
         &mut self,
         store: &R,
         b: &mut Batch,
@@ -1030,7 +1109,7 @@ impl Tree {
                             lists,
                             byte: 0,
                         };
-                        break (self.rebuild(store, b, f, Delta::Own(new)).await?, old);
+                        break (self.rebuild_node(store, b, f, Delta::Own(new)).await?, old);
                     };
                     let off = usize::from(own.is_some());
                     at = kids
@@ -1058,7 +1137,9 @@ impl Tree {
         };
         while let Some(f) = frames.pop() {
             let byte = f.byte;
-            out = self.rebuild(store, b, f, Delta::Kid(byte, out)).await?;
+            out = self
+                .rebuild_node(store, b, f, Delta::Kid(byte, out))
+                .await?;
         }
         b.root.count = out.as_ref().map_or(0, |r| r.count);
         b.root.prefix = out.as_ref().map_or_else(Vec::new, |r| r.prefix.clone());

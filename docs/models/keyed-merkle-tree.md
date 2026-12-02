@@ -721,6 +721,18 @@ a keyed tree; this is recorded so the choice is visible.
 - `add_family` and `remove_family` take one handle that reads and writes,
   not a reader and a sink, because a `Storage` namespace is one exclusive
   borrow and cannot be both at once.
+- `fold(entries, hashers)` returns the roots a sorted entry list defines,
+  with no store and no `async`: the definition as a function, for a
+  verifier that holds the entries and not the tree. `Tree::rebuild(store,
+  entries)` writes that same definition into the store, replacing the old
+  tree, as one batch in one atomic write through one handle. The batch
+  deletes every record of the old tree and puts every record of the new
+  one, so a failed write leaves the store as it was. Both refuse entries
+  that are not strictly ascending instead of sorting them.
+- `NaryMerkleLog::commit_with(staged, batches)` writes a log append and any
+  number of namespaced batches in one `Storage::apply`: the append's ops,
+  then each batch's root guard, puts and deletes, so the log and the trees
+  advance together or not at all.
 
 ### References
 

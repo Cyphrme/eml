@@ -24,11 +24,13 @@ mod batch;
 mod cache;
 mod codec;
 mod error;
+mod fold;
 mod tree;
 
 pub use batch::{Batch, BatchSink, KeyedReader};
 pub use codec::{ROOT_KEY, digest_key, digest_prefix, shape_key};
 pub use error::Error;
+pub use fold::fold;
 pub use tree::{Config, Tree};
 
 /// The most entries a node may hold before it is split by its next key byte.

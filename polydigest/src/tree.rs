@@ -12,10 +12,12 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
+use ckt::Batch;
 use cml::engine::{self, AlgView};
 use cml::{LogKind, reduction_count};
 use spine::{Arity, Hasher, Subtree, constant_time_eq, fold_frontier, frontier_for_size, nary_mr};
 
+use crate::keyed::Guarded;
 use crate::log_error::{LogError, LogResult as Result};
 use crate::root::{
     combined_root, committed_active_algs, committed_active_at, validate_committed_epochs,
@@ -774,10 +776,48 @@ impl<S: Storage> NaryMerkleLog<S> {
             return Err(LogError::StaleStaged);
         }
         if !staged.ops.is_empty() {
-            apply_ops(&mut self.storage, &staged.ops)
+            apply_ops(&mut self.storage, &staged.ops, &[])
                 .await
                 .map_err(LogError::Storage)?;
         }
+        // Storage committed: adopt the staged state, with no await between.
+        self.algs = staged.algs;
+        self.count = staged.count;
+        self.kind = staged.kind;
+        Ok(())
+    }
+
+    /// [`Self::commit`] `staged` together with each keyed tree's [`Batch`]
+    /// under its namespace (as [`crate::Namespaced`] names it): the append's
+    /// ops and every batch's guarded puts and deletes are one atomic
+    /// [`Storage::apply`], so the log and the trees all advance or none do.
+    ///
+    /// # Errors
+    ///
+    /// [`LogError::StaleStaged`] as for [`Self::commit`]; a storage error if
+    /// `apply` fails, which includes any batch whose root record is no
+    /// longer the one it was computed from. Either way nothing is written.
+    /// [`LogError::DuplicateNamespace`] if two batches share a namespace
+    /// (both would pass their guards and the second would overwrite the
+    /// first), checked before any write.
+    pub async fn commit_with(
+        &mut self,
+        staged: Staged<S>,
+        keyed: &[(&[u8], Batch)],
+    ) -> Result<(), S::Error> {
+        if staged.base != self.generation() {
+            return Err(LogError::StaleStaged);
+        }
+        for (i, (ns, _)) in keyed.iter().enumerate() {
+            if keyed.iter().take(i).any(|(earlier, _)| earlier == ns) {
+                return Err(LogError::DuplicateNamespace(ns.to_vec()));
+            }
+        }
+        let guarded: Vec<Guarded<'_>> = keyed.iter().map(|(ns, b)| Guarded::new(ns, b)).collect();
+        let after: Vec<WriteOp<'_>> = guarded.iter().flat_map(Guarded::ops).collect();
+        apply_ops(&mut self.storage, &staged.ops, &after)
+            .await
+            .map_err(LogError::Storage)?;
         // Storage committed: adopt the staged state, with no await between.
         self.algs = staged.algs;
         self.count = staged.count;

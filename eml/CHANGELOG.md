@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `canonical-kt`: **Breaking:** `Error` gains the variant `Unsorted`, so an
+  exhaustive `match` on it needs a new arm.
+- `polydigest`: **Breaking:** `LogError` gains the variant
+  `DuplicateNamespace`, returned by `commit_with` for two batches under one
+  namespace, so an exhaustive `match` on it needs a new arm.
+
+### Added
+
+- `canonical-kt`: `fold`, the roots a sorted entry list defines in every
+  family, pure and synchronous with no store; and `Tree::rebuild`, which
+  replaces the stored tree with the one a sorted entry list defines in one
+  atomic write through a single `&mut S` handle (`S: KeyedReader +
+  BatchSink`), leaving the old tree whole if the write fails. Entries that
+  are not strictly ascending are refused (`Error::Unsorted`,
+  `Error::DuplicateKey`), never sorted or deduplicated.
+- `polydigest`: `NaryMerkleLog::commit_with`, which commits a staged append
+  and any number of keyed trees' batches, each under its `Namespaced`
+  namespace, in one `Storage::apply`.
+
 ## [canonical-kt 0.2.0, polydigest 0.3.1] - 2026-12-02
 
 `eml` itself is unchanged and stays at 0.13.0.
