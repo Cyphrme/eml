@@ -75,6 +75,13 @@ pub struct Emt {
 impl Emt {
     /// A new empty tree.
     #[must_use]
+    #[allow(
+        clippy::expect_used,
+        reason = "both expects are proven locally: ARITY is the constant 2, inside the 2..=256 \
+                  range EpochTree::new checks, and the algorithm is registered on a tree this \
+                  function just created. A type cannot express them without making an infallible \
+                  constructor return Result"
+    )]
     pub fn new() -> Self {
         let mut inner = EpochTree::new(CmtConfig { arity: ARITY }).expect("k=2 is in range");
         inner
