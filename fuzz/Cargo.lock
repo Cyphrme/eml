@@ -171,6 +171,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "canonical-kt"
+version = "0.1.0"
+dependencies = [
+ "merkle-spine",
+]
+
+[[package]]
 name = "canonical-ml"
 version = "0.2.0"
 dependencies = [
@@ -441,6 +448,7 @@ dependencies = [
 name = "polydigest"
 version = "0.3.0"
 dependencies = [
+ "canonical-kt",
  "canonical-ml",
  "merkle-spine",
 ]

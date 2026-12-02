@@ -275,6 +275,19 @@ impl Recorder {
     }
 }
 
+/// Reads go to the store the recorder writes to, so one `Recorder` is the
+/// single handle `add_family` and `remove_family` take.
+impl ckt::KeyedReader for Recorder {
+    type Error = StoreError;
+
+    fn get_keyed(
+        &self,
+        key: &[u8],
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        ckt::KeyedReader::get_keyed(&self.store, key)
+    }
+}
+
 impl ckt::BatchSink for Recorder {
     type Error = StoreError;
 

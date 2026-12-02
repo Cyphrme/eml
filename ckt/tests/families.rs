@@ -61,11 +61,11 @@ proptest! {
                 0 if !live.contains_key(&alg) => {
                     let c = Counts::default();
                     let mut sink = Recorder::new(&store);
-                    run(tree.add_family(&store, &mut sink, alg, hasher(alg, &c))).unwrap();
+                    run(tree.add_family(&mut sink, alg, hasher(alg, &c))).unwrap();
                     live.insert(alg, c);
                 },
                 1 if live.contains_key(&alg) => {
-                    run(tree.remove_family(&store, &mut Recorder::new(&store), alg)).unwrap();
+                    run(tree.remove_family(&mut Recorder::new(&store), alg)).unwrap();
                     let c = live.remove(&alg).unwrap();
                     let at = c.get();
                     gone.push((c, at));
@@ -112,7 +112,7 @@ fn registering_a_family_is_bounded_and_closed_by_one_root_write() {
     let (store, mut tree, map) = uniform_tree(&[1]);
     let before = tree.root(1);
     let mut rec = Recorder::new(&store);
-    run(tree.add_family(&store, &mut rec, 2, hasher(2, &Counts::default()))).unwrap();
+    run(tree.add_family(&mut rec, 2, hasher(2, &Counts::default()))).unwrap();
 
     let (last, rest) = rec.seen.split_last().unwrap();
     assert!(!rest.is_empty(), "this tree needs more than one batch");
@@ -148,7 +148,7 @@ fn removing_a_family_writes_the_root_first_then_deletes_in_bounded_batches() {
     let (store, mut tree, map) = uniform_tree(&[1, 2]);
     assert!(family_records(&store.snapshot(), 2) > BATCH);
     let mut rec = Recorder::new(&store);
-    run(tree.remove_family(&store, &mut rec, 2)).unwrap();
+    run(tree.remove_family(&mut rec, 2)).unwrap();
 
     let (first, rest) = rec.seen.split_first().unwrap();
     assert_eq!(
@@ -186,7 +186,7 @@ fn an_interrupted_registration_or_removal_is_recovered_by_registering_again() {
     let (store, mut tree, map) = uniform_tree(&[1]);
     let mut rec = Recorder::new(&store);
     rec.fail_at = Some(1);
-    assert!(run(tree.add_family(&store, &mut rec, 2, hasher(2, &Counts::default()))).is_err());
+    assert!(run(tree.add_family(&mut rec, 2, hasher(2, &Counts::default()))).is_err());
     assert_eq!(
         tree.families(),
         vec![1],
@@ -199,13 +199,7 @@ fn an_interrupted_registration_or_removal_is_recovered_by_registering_again() {
     ))
     .unwrap();
     assert_eq!((t.families(), t.root(2)), (vec![1], None));
-    run(tree.add_family(
-        &store,
-        &mut Recorder::new(&store),
-        2,
-        hasher(2, &Counts::default()),
-    ))
-    .unwrap();
+    run(tree.add_family(&mut Recorder::new(&store), 2, hasher(2, &Counts::default()))).unwrap();
     assert_eq!(tree.root(2), reference_root(2, &map));
     assert_eq!(store.canonical(), built(&[1, 2], 0, &map).0.canonical());
 
@@ -214,7 +208,7 @@ fn an_interrupted_registration_or_removal_is_recovered_by_registering_again() {
     let (store, mut tree, map) = uniform_tree(&[1, 2]);
     let mut rec = Recorder::new(&store);
     rec.fail_at = Some(1);
-    assert!(run(tree.remove_family(&store, &mut rec, 2)).is_err());
+    assert!(run(tree.remove_family(&mut rec, 2)).is_err());
     let t = run(ckt::Tree::open(
         &store,
         cfg(),
@@ -228,13 +222,7 @@ fn an_interrupted_registration_or_removal_is_recovered_by_registering_again() {
     );
     assert!(family_records(&store.snapshot(), 2) > 0, "orphans remain");
     let mut tree = t;
-    run(tree.add_family(
-        &store,
-        &mut Recorder::new(&store),
-        2,
-        hasher(2, &Counts::default()),
-    ))
-    .unwrap();
+    run(tree.add_family(&mut Recorder::new(&store), 2, hasher(2, &Counts::default()))).unwrap();
     assert_eq!(tree.root(2), reference_root(2, &map));
     assert_eq!(store.canonical(), built(&[1, 2], 0, &map).0.canonical());
 }

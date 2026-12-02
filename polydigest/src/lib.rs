@@ -22,6 +22,7 @@
 pub mod binding_proof;
 pub mod evolution;
 pub mod filling;
+pub mod keyed;
 pub mod root;
 pub mod seal;
 pub mod snapshot;
@@ -49,6 +50,7 @@ pub use cml::reduction_count;
 pub use error::{Error, Result};
 pub use evolution::{verify_consistency_with_coupling, verify_epoch_evolution};
 pub use filling::{FillError, FilledTree, fill};
+pub use keyed::Namespaced;
 pub use log_error::{LogError, LogResult};
 pub use root::{
     AuditPayload, CouplingProof, NullRun, VerifierConfig, all_null_runs, combined_root,
