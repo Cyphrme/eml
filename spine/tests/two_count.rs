@@ -11,7 +11,7 @@
 //!
 //! These are spine-level properties of the canonicalization primitives
 //! (`nary_mr`, `evaluate`) and the structural snapshot (`Seal`). They sit one
-//! level below CML/CMT and hold for every tier built on the spine.
+//! level below CML and hold for every tier built on the spine.
 
 use sha2::{Digest, Sha256};
 use spine::{Arity, Hasher, Seal, Subtree, evaluate, frontier_for_size, nary_mr};

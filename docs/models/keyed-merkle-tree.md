@@ -6,16 +6,18 @@
   root for a small set is the plain canonical Merkle root over the sorted
   entries, and which carries one digest tree per hash algorithm over one
   shape. Its nodes persist through the repository's storage seam, with a
-  bounded cache in memory. It replaces the positional mutable tree
-  (`cmt`). This document is a design for review; no code exists for it
-  yet.
+  bounded cache in memory. It replaced the positional mutable tree
+  (`cmt`, since deleted). This document is the design record of the
+  `canonical-kt` crate.
 -->
 
-**Status.** Proposed, not approved. Revised after review, and again to
-store its nodes instead of holding the whole tree in memory. Nothing here
-is implemented. *Decided defaults* lists what earlier rulings settle;
-*For the maintainer's review* lists what this revision adds that no ruling
-covers.
+**Status.** Approved and implemented in the `canonical-kt` crate; the
+positional tree `cmt` it replaced is deleted. Revised after review, and
+again to store its nodes instead of holding the whole tree in memory.
+*Decided defaults* lists what earlier rulings settled; *For the
+maintainer's review* lists what that revision added beyond any ruling.
+The text below is the design as it was reviewed, and speaks of `cmt` as
+it stood then.
 
 **Audience.** Engineers working on this repository or on a protocol that
 keeps mutable state in a Merkle tree. Familiarity with
@@ -217,8 +219,9 @@ cells, and at arity 2 for two.
 
 - A property test: for random entry sets of size 1 to `b` and one to three
   families, the root equals `nary_mr` over the sorted leaf digests.
-- A differential against `cmt` while both exist: same entries in key
-  order, same hasher, same root, for sizes 1 to 256.
+- A differential against `cmt` while both existed: same entries in key
+  order, same hasher, same root, for sizes 1 to 256. It was dropped with
+  `cmt`; the property test above covers the same claim.
 - In the consumer: its golden corpus regenerates with no changed vector.
 
 *What changes.* A tree of more than 256 entries has a root different from
@@ -695,15 +698,18 @@ a keyed tree; this is recorded so the choice is visible.
 - A binding root over families for the keyed tree, unless moving this
   repository's own users onto it shows one is used.
 
-### What follows in this repository
+### What followed in this repository
 
-- The storage trait and its three backends gain keyed records, with the
+- The storage trait and its three backends gained keyed records, with the
   fault-injection and conformance tests extended to them.
-- A new crate holds the tree, written against the evaluators above.
-- `polydigest`'s mutable wrapper and `emt` move onto it. `seal` on a
-  mutable tree, `FillKind::Emt`, `rebalanced_skeleton` and
-  `rebalanced_bag` are removed with their tests and examples.
-- `cmt` is deleted.
+- A new crate, `canonical-kt`, holds the tree, written against the
+  evaluators above.
+- `polydigest`'s mutable wrapper and `emt` were removed, not rebuilt on
+  it: the keyed tree has no proofs and no binding root over families. `seal`
+  on a mutable tree, `FillKind` (whose only other variant was `Emt`),
+  `rebalanced_skeleton` and `rebalanced_bag` were removed with their
+  tests and examples.
+- `cmt` was deleted.
 
 ### References
 
