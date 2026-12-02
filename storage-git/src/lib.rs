@@ -172,7 +172,7 @@ impl GitStorage {
             Torn,
         }
         let mut needs_checkpoint = false;
-        let mut reset: Option<Prior> = None;
+        let mut reset: Option<(Prior, ObjectId)> = None;
         let staging = match (read_snap(&local, &staging_ref, arity), newest) {
             (Ok(staging), None) => staging,
             (Err(e @ GitStorageError::Git(_)), None) => {
@@ -195,16 +195,16 @@ impl GitStorage {
                     needs_checkpoint = true;
                     Some(s)
                 } else {
-                    reset = Some(Prior::Value(s.tree));
+                    reset = Some((Prior::Value(s.tree), c.tree));
                     Some(c)
                 }
             },
             (Ok(None), Some(c)) => {
-                reset = Some(Prior::Absent);
+                reset = Some((Prior::Absent, c.tree));
                 Some(c)
             },
             (Err(_), Some(c)) => {
-                reset = Some(Prior::Torn);
+                reset = Some((Prior::Torn, c.tree));
                 Some(c)
             },
         };
@@ -220,13 +220,12 @@ impl GitStorage {
             count: staging.map_or(0, |s| s.count),
             has_leaves: staging.is_some_and(|s| s.has_leaves),
         };
-        if let Some(prior) = reset {
+        if let Some((prior, tree)) = reset {
             // Staging is torn, empty, or names a hole: point it back at the
             // checkpoint, which was synced before it was recorded. The write
             // is a compare-and-swap against what was read. A torn ref has no
             // value to compare against, so it is re-read and must still be
             // torn.
-            let tree = this.observed_tip.expect("a reset always has a checkpoint");
             let (expected, seen) = match prior {
                 Prior::Absent => (PreviousValue::MustNotExist, None),
                 Prior::Value(t) => (PreviousValue::MustExistAndMatch(Target::Object(t)), Some(t)),

@@ -126,7 +126,7 @@ impl InMemoryMmr {
 
     /// The MMR root at the current tree size (the bag of all frontier peaks).
     fn root(&self) -> Vec<u8> {
-        compute_root(&self.view, self.k as usize)
+        compute_root(&self.view, cml::Arity::new(self.k).expect("valid arity"))
     }
 
     /// The frontier peaks at tree size `n` — re-derived from the node store.
@@ -136,7 +136,7 @@ impl InMemoryMmr {
         if n == 0 || n > self.leaves.len() as u64 {
             return None;
         }
-        let coords = frontier_for_size(n, self.k);
+        let coords = frontier_for_size(n, cml::Arity::new(self.k).expect("valid arity"));
         let peaks: Option<Vec<Vec<u8>>> = coords
             .iter()
             .map(|&(left, height)| self.nodes.get(&(left, height)).cloned())
@@ -147,7 +147,11 @@ impl InMemoryMmr {
     /// Root at tree size `n`, re-derived from the node store.
     fn root_at(&self, n: u64) -> Option<Vec<u8>> {
         let peaks = self.peaks_at(n)?;
-        Some(bag_peaks(&self.hasher, &peaks, self.k))
+        Some(bag_peaks(
+            &self.hasher,
+            &peaks,
+            cml::Arity::new(self.k).expect("valid arity"),
+        ))
     }
 
     /// Generate the full leaf-level inclusion proof for `index` in a tree of
@@ -158,7 +162,7 @@ impl InMemoryMmr {
         if tree_size == 0 || index >= tree_size || tree_size > self.leaves.len() as u64 {
             return None;
         }
-        let coords = frontier_for_size(tree_size, self.k);
+        let coords = frontier_for_size(tree_size, cml::Arity::new(self.k).expect("valid arity"));
         // Find which mountain contains `index`.
         let mut target = None;
         for (f_idx, &(left, height)) in coords.iter().enumerate() {
@@ -216,7 +220,12 @@ impl InMemoryMmr {
                     .unwrap_or_else(|| self.hasher.empty())
             })
             .collect();
-        let bag_steps = bag_path(&peaks, f_idx, &self.hasher, self.k);
+        let bag_steps = bag_path(
+            &peaks,
+            f_idx,
+            &self.hasher,
+            cml::Arity::new(self.k).expect("valid arity"),
+        );
 
         let full_path: Vec<spine::ProofStep> = peak_steps.into_iter().chain(bag_steps).collect();
 
@@ -485,9 +494,9 @@ proptest! {
         let total = leaves.len() as u64;
 
         for n in 1..total {
-            let coords_n = frontier_for_size(n, k);
+            let coords_n = frontier_for_size(n, cml::Arity::new(k).expect("valid arity"));
             for m in (n + 1)..=total {
-                let coords_m = frontier_for_size(m, k);
+                let coords_m = frontier_for_size(m, cml::Arity::new(k).expect("valid arity"));
 
                 // For each peak in frontier(n), check that its coordinate still
                 // exists in frontier(m) with an identical digest.
@@ -618,7 +627,8 @@ fn baseline_rfc6962_is_not_durable() {
 /// **Binary MMR (k=2) bag shape matches the Grin/OpenTimestamps convention.**
 ///
 /// For 4 peaks at k=2 the Grin spec defines root = H(P0, H(P1, H(P2, P3))).
-/// Our `bag_shape(4, 2)` must produce the same right-recursive structure.
+/// Our `bag_shape(4, cml::Arity::new(2).expect("valid arity"))` must produce the same
+/// right-recursive structure.
 ///
 /// Reference: https://github.com/mimblewimble/grin/blob/master/doc/mmr.md
 #[test]
@@ -627,7 +637,8 @@ fn mmr_binary_bag_shape_matches_grin_convention() {
 
     // Grin convention: 4 peaks → H(P0, H(P1, H(P2, P3)))
     // Our bag_shape produces: Bag([Peak(0), Bag([Peak(1), Bag([Peak(2), Peak(3)])])])
-    let shape = bag_shape(4, 2).expect("4 peaks, k=2 must produce a shape");
+    let shape = bag_shape(4, cml::Arity::new(2).expect("valid arity"))
+        .expect("4 peaks, k=2 must produce a shape");
     let expected = BagNode::Bag(vec![
         BagNode::Peak(0),
         BagNode::Bag(vec![
@@ -642,7 +653,7 @@ fn mmr_binary_bag_shape_matches_grin_convention() {
 
     // Evaluate the shape over synthetic peaks and compare with hand-rolled formula.
     let peaks: Vec<Vec<u8>> = (0u8..4).map(|i| vec![i + 1; 32]).collect();
-    let bag_root = bag_peaks(&H, &peaks, 2);
+    let bag_root = bag_peaks(&H, &peaks, cml::Arity::new(2).expect("valid arity"));
 
     let inner = H.node(&[&peaks[2], &peaks[3]]);
     let mid = H.node(&[&peaks[1], &inner]);
@@ -714,16 +725,20 @@ fn binary_mmr_5leaf_inclusion_verifies() {
 #[test]
 fn kary_mmr_has_no_published_reference_vectors() {
     // Verify structural facts that would fail if k-ary bag computation diverged
-    // from the k=2 base case at k=2: bag_shape(2, 2) should give H(P0, P1).
-    let shape = bag_shape(2, 2).expect("2 peaks at k=2 must produce a shape");
+    // from the k=2 base case at k=2: bag_shape(2, cml::Arity::new(2).expect("valid arity")) should
+    // give H(P0, P1).
+    let shape = bag_shape(2, cml::Arity::new(2).expect("valid arity"))
+        .expect("2 peaks at k=2 must produce a shape");
     use cml::mountain::BagNode;
     assert_eq!(
         shape,
         BagNode::Bag(vec![BagNode::Peak(0), BagNode::Peak(1)]),
         "k=2, 2 peaks: bag shape must be H(P0, P1)"
     );
-    // And k=3, 3 peaks: bag_shape(3, 3) = H(P0, P1, P2) (single bag node).
-    let shape3 = bag_shape(3, 3).expect("3 peaks at k=3 must produce a shape");
+    // And k=3, 3 peaks: bag_shape(3, cml::Arity::new(3).expect("valid arity")) = H(P0, P1, P2)
+    // (single bag node).
+    let shape3 = bag_shape(3, cml::Arity::new(3).expect("valid arity"))
+        .expect("3 peaks at k=3 must produce a shape");
     assert_eq!(
         shape3,
         BagNode::Bag(vec![BagNode::Peak(0), BagNode::Peak(1), BagNode::Peak(2)]),
@@ -1201,7 +1216,7 @@ fn carry_boundary_at_k_to_h() {
             }
 
             // At n = k^h: exactly one peak (the full perfect mountain of height h).
-            let frontier_full = frontier_for_size(n_full, k);
+            let frontier_full = frontier_for_size(n_full, cml::Arity::new(k).expect("valid arity"));
             assert_eq!(
                 frontier_full.len(),
                 1,
@@ -1230,7 +1245,8 @@ fn carry_boundary_at_k_to_h() {
             // Each digit d at position p contributes d mountains of height p.
             if n_full > 1 {
                 let n_pre = n_full - 1;
-                let frontier_pre = frontier_for_size(n_pre, k);
+                let frontier_pre =
+                    frontier_for_size(n_pre, cml::Arity::new(k).expect("valid arity"));
                 let expected_count = h as usize * (k as usize - 1);
                 assert_eq!(
                     frontier_pre.len(),
@@ -1243,7 +1259,7 @@ fn carry_boundary_at_k_to_h() {
             // At n = k^h + 1: exactly two peaks (height-h perfect mountain + singleton).
             mmr.append(&leaf_data[n_full as usize]);
             let n_post = n_full + 1;
-            let frontier_post = frontier_for_size(n_post, k);
+            let frontier_post = frontier_for_size(n_post, cml::Arity::new(k).expect("valid arity"));
             assert_eq!(
                 frontier_post.len(),
                 2,
@@ -1266,7 +1282,7 @@ fn carry_boundary_at_k_to_h() {
 #[test]
 fn baseline_wrong_frontier_count_fails_boundary() {
     // k=2, h=2: n=4 must have exactly 1 peak.
-    let frontier = frontier_for_size(4, 2);
+    let frontier = frontier_for_size(4, cml::Arity::new(2).expect("valid arity"));
     assert_eq!(frontier.len(), 1, "k=2, n=4: must have 1 peak");
     // A stub that claims 2 peaks is wrong.
     let stub_count = 2usize;
@@ -1318,7 +1334,7 @@ proptest! {
         let p_idx = peak_sel % peaks.len();
         let mut forged_peaks = peaks.clone();
         for b in &mut forged_peaks[p_idx] { *b ^= 0xFF; }
-        let forged_root = cml::mountain::bag_peaks(&mmr.hasher, &forged_peaks, k);
+        let forged_root = cml::mountain::bag_peaks(&mmr.hasher, &forged_peaks, cml::Arity::new(k).expect("valid arity"));
 
         prop_assert!(
             !spine::verify_inclusion(&mmr.hasher, &leaf_hash, &sk, &proof.path, &forged_root),
@@ -1339,7 +1355,11 @@ fn baseline_forged_peak_changes_root() {
     for b in &mut peaks[0] {
         *b ^= 0xFF;
     }
-    let forged_root = cml::mountain::bag_peaks(&mmr.hasher, &peaks, 2);
+    let forged_root = cml::mountain::bag_peaks(
+        &mmr.hasher,
+        &peaks,
+        cml::Arity::new(2).expect("valid arity"),
+    );
     assert_ne!(
         real_root, forged_root,
         "forging a peak must change the root (ΔE₀≠0)"

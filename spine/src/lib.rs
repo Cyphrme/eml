@@ -42,7 +42,7 @@ pub use proof::{
 pub use seal::{RunExtent, Seal};
 pub use subtree::Subtree;
 pub use topology::{
-    ARITY_RANGE, BagFn, SkeletonFn, SkeletonStep, fold_frontier, frontier_for_size,
+    ARITY_RANGE, Arity, BagFn, SkeletonFn, SkeletonStep, fold_frontier, frontier_for_size,
 };
 
 /// Dynamically generate a null digest constant using the hasher.

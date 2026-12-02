@@ -160,7 +160,10 @@ mod tests {
         let h = Sha256Hasher;
         let leaves: Vec<Subtree> = payloads.iter().map(|p| Subtree::Leaf(p.clone())).collect();
         // Reassemble the same frontier-folded shape the spine topology uses.
-        let coords = frontier_for_size(payloads.len() as u64, K);
+        let coords = frontier_for_size(
+            payloads.len() as u64,
+            spine::Arity::new(K).expect("valid arity"),
+        );
         let mut frontier: Vec<Subtree> = coords
             .iter()
             .map(|&(left, height)| perfect(&leaves, left, height))

@@ -13,6 +13,10 @@
 # piece the repository's tests actually depend on, in one place, so no
 # future acceptance run can silently drop one of them again.
 #
+# check_no_panic.sh is the E0 no-panic gate: no unwrap/expect/panic!/
+# unreachable!/todo!/unimplemented!/assert* outside tests. Its comments state
+# the scope (cmt/ and examples/ excluded) and the allowed justification form.
+#
 # Usage:
 #   ./check_acceptance.sh
 
@@ -20,6 +24,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 cd "$SCRIPT_DIR"
+
+echo "==> check_no_panic.sh (no panics in non-test source)"
+./check_no_panic.sh
 
 echo "==> cargo test --workspace --no-fail-fast"
 cargo test --workspace --no-fail-fast
@@ -33,7 +40,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "==> cargo fmt --check"
 cargo fmt --check
 
-echo "==> (cd fuzz && cargo check --all-targets)"
-(cd fuzz && cargo check --all-targets)
+echo "==> (cd fuzz && cargo check --locked --all-targets)"
+(cd fuzz && cargo check --locked --all-targets)
 
 echo "All acceptance checks passed."

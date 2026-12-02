@@ -66,6 +66,11 @@ pub enum LogError<E> {
     /// log, fails on the opaque inherited prefix rather than returning a
     /// verdict, since that history was never stored to replay).
     MissingTrustedRoot(u64),
+    /// [`crate::NaryMerkleLog::commit`] was handed a [`crate::Staged`] built
+    /// from a different generation of the log (another commit, append or
+    /// algorithm change happened since [`crate::NaryMerkleLog::stage`]), or
+    /// from a different log. Nothing was written and the log is unchanged.
+    StaleStaged,
 }
 
 impl<E: fmt::Display> fmt::Display for LogError<E> {
@@ -101,6 +106,11 @@ impl<E: fmt::Display> fmt::Display for LogError<E> {
                 "resume target is not a fresh backend: a fresh backend must have a zero append \
                  count and no registered algorithms, but this one reports an append count of \
                  {count}"
+            ),
+            Self::StaleStaged => write!(
+                f,
+                "stale Staged: it was staged from a different generation of the log than the one \
+                 it was committed to, so nothing was written"
             ),
             Self::MissingTrustedRoot(id) => write!(
                 f,

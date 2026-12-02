@@ -36,7 +36,7 @@
 //! kind selects only the materialization the caller wants back. A kind that
 //! cannot reproduce the committed layout fails the binding-root check.
 
-use spine::{Hasher, constant_time_eq, frontier_for_size, nary_mr};
+use spine::{Arity, Hasher, constant_time_eq, frontier_for_size, nary_mr};
 
 use crate::Sealed;
 use crate::root::combined_root;
@@ -243,7 +243,8 @@ pub fn fill<D: AsRef<[u8]>>(
     all_hashers: &[(u64, &dyn Hasher)],
 ) -> Result<FilledTree, FillError> {
     let tree_size = sealed.tree_size();
-    let k = sealed.arity();
+    let ka = sealed.typed_arity();
+    let k = ka.get();
 
     // ── The algorithm must have a committed frontier to fill against. ──
     if sealed.peaks(alg_id).is_none() {
@@ -265,7 +266,7 @@ pub fn fill<D: AsRef<[u8]>>(
     //    left-to-right partition of [0, tree_size) — the authoritative unroll
     //    boundary (INV-AUTH-BOUNDARY). A partition that does not cover the
     //    sealed size is an inconsistent basis and is rejected. ──
-    let partition = committed_partition(sealed, tree_size, k)?;
+    let partition = committed_partition(sealed, tree_size, ka)?;
 
     // ── Unroll each committed component over the real leaves it stands for.
     //    The algorithm is active at every position (the fill closes any gaps),
@@ -277,10 +278,16 @@ pub fn fill<D: AsRef<[u8]>>(
     for &(left, height) in &partition {
         let span = k.pow(height) as usize;
         let lo = left as usize;
-        let component = subtree_root(hasher, &leaf_data[lo..lo + span], k);
+        let leaves = leaf_data
+            .get(lo..lo + span)
+            .ok_or(FillError::LeafCountMismatch {
+                committed: tree_size,
+                supplied: leaf_data.len() as u64,
+            })?;
+        let component = subtree_root(hasher, leaves, k);
         component_roots.push(component);
     }
-    let member_root = kind.bag()(hasher, &component_roots, k);
+    let member_root = kind.bag()(hasher, &component_roots, ka);
 
     // ── Trustless verification: the rebuilt binding root must equal the one
     //    the Sealed committed. For a gapless single-algorithm fill the rebuilt
@@ -294,7 +301,7 @@ pub fn fill<D: AsRef<[u8]>>(
     // mismatches: the two topologies commit different roots.)
     let committed = sealed
         .binding_root(alg_id, hasher, all_hashers, kind.bag())
-        .map_err(fill_error_from_missing_hasher)?
+        .map_err(|e| fill_error_from_combinator(e, alg_id))?
         .ok_or(FillError::UnknownAlgorithm(alg_id))?;
     let rebuilt_binding =
         rebuilt_binding_root(sealed, alg_id, hasher, &member_root, all_hashers, kind)?;
@@ -331,7 +338,7 @@ fn rebuilt_binding_root(
     // would compare against a binding root no algorithm committed.
     let mut members = sealed
         .all_member_roots(all_hashers, kind.bag())
-        .map_err(fill_error_from_missing_hasher)?;
+        .map_err(|e| fill_error_from_combinator(e, alg_id))?;
     for (id, mr) in &mut members {
         if *id == alg_id {
             *mr = member_root.to_vec();
@@ -347,18 +354,18 @@ fn rebuilt_binding_root(
 }
 
 /// Map a combinator [`crate::Error`] from a member/binding-root fold into the
-/// fill error channel. Only [`spine::Error::MissingHasher`] can arise here — the
-/// timeline and arity were validated when the `Sealed` was constructed — so any
-/// other variant is unreachable on this path.
-fn fill_error_from_missing_hasher(e: crate::Error) -> FillError {
+/// fill error channel. [`spine::Error::MissingHasher`] is the only variant a
+/// well-formed `Sealed` can produce here: its timeline and arity were
+/// validated at construction. Any other variant means the committed basis
+/// cannot be folded into the binding root at all, so it is reported as the
+/// binding root not being reproduced rather than assumed away.
+fn fill_error_from_combinator(e: crate::Error, alg_id: u64) -> FillError {
     match e {
         crate::Error::Spine(spine::Error::MissingHasher { alg_id }) => {
             FillError::MissingHasher { alg_id }
         },
         crate::Error::Spine(spine::Error::BadArity | spine::Error::MalformedFrontier)
-        | crate::Error::MalformedEpochs => {
-            unreachable!("binding-root fold over a validated Sealed yields only MissingHasher")
-        },
+        | crate::Error::MalformedEpochs => FillError::BindingRootMismatch { alg_id },
     }
 }
 
@@ -373,9 +380,10 @@ fn fill_error_from_missing_hasher(e: crate::Error) -> FillError {
 fn committed_partition(
     sealed: &Sealed,
     tree_size: u64,
-    k: u64,
+    ka: Arity,
 ) -> Result<Vec<(u64, u32)>, FillError> {
-    let canonical = frontier_for_size(tree_size, k);
+    let k = ka.get();
+    let canonical = frontier_for_size(tree_size, ka);
 
     let mut partition: Vec<(u64, u32)> = sealed
         .run_extents()

@@ -33,16 +33,10 @@ pub fn hex16(x: u64) -> String {
     format!("{x:016x}")
 }
 
-/// `hex(x, 2)` — a value `0..=255` rendered as 2 lowercase hex digits.
-///
-/// # Panics
-///
-/// Panics if `x > 0xff`; every caller in this crate bounds `x` to `0..k` or
-/// `0..d_j` first, both of which `spine::ARITY_RANGE` (`2..=256`) keeps
-/// within `0..=255`.
+/// `hex(x, 2)` — a byte rendered as 2 lowercase hex digits. A `u8` so a value
+/// needing a third digit cannot be passed.
 #[must_use]
-pub fn hex2(x: u64) -> String {
-    assert!(x <= 0xff, "hex2: value {x} exceeds 2 hex digits");
+pub fn hex2(x: u8) -> String {
     format!("{x:02x}")
 }
 
@@ -71,8 +65,10 @@ pub fn parse_hex16(name: &str) -> Option<u64> {
 #[must_use]
 pub fn trimmed_key_segments(key: u64) -> Vec<String> {
     let be = key.to_be_bytes();
-    let first_nonzero = be.iter().position(|&b| b != 0).unwrap_or(7);
-    let sig = &be[first_nonzero..];
+    let mut sig: Vec<u8> = be.into_iter().skip_while(|&b| b == 0).collect();
+    if sig.is_empty() {
+        sig.push(0);
+    }
     let mut segs = Vec::with_capacity(sig.len() + 1);
     segs.push(sig.len().to_string());
     segs.extend(sig.iter().map(|b| format!("{b:02x}")));
@@ -116,9 +112,13 @@ pub fn decode_meta(bytes: &[u8]) -> Result<(u64, u64), Error> {
             bytes.len()
         )));
     }
-    let arity = u16::from_be_bytes([bytes[0], bytes[1]]) as u64;
-    let count = u64::from_be_bytes(bytes[2..10].try_into().unwrap());
-    Ok((arity, count))
+    let [a0, a1, count @ ..] = bytes else {
+        return Err(Error::Corruption(
+            "meta blob is shorter than its arity".to_string(),
+        ));
+    };
+    let arity = u64::from(u16::from_be_bytes([*a0, *a1]));
+    Ok((arity, be_u64(count, "meta count")?))
 }
 
 /// A `epochs/hex(alg_id,16)` blob's encoding (§3.2): a sequence of
@@ -143,14 +143,22 @@ pub fn decode_epochs(bytes: &[u8]) -> Result<Vec<(u64, u64)>, Error> {
             bytes.len()
         )));
     }
-    Ok(bytes
+    bytes
         .chunks_exact(16)
         .map(|chunk| {
-            let start = u64::from_be_bytes(chunk[0..8].try_into().unwrap());
-            let end = u64::from_be_bytes(chunk[8..16].try_into().unwrap());
-            (start, end)
+            let (start, end) = chunk.split_at(8);
+            Ok((be_u64(start, "epoch start")?, be_u64(end, "epoch end")?))
         })
-        .collect())
+        .collect()
+}
+
+/// Read exactly 8 big-endian bytes as a `u64`. The decoders above already
+/// fix every field's width, so a mismatch here is a layout corruption, not a
+/// caller error.
+fn be_u64(bytes: &[u8], what: &str) -> Result<u64, Error> {
+    <[u8; 8]>::try_from(bytes)
+        .map(u64::from_be_bytes)
+        .map_err(|_| Error::Corruption(format!("{what} must be 8 bytes, got {}", bytes.len())))
 }
 
 /// The epoch timeline as it stood at `size`, mirroring

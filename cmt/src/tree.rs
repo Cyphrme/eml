@@ -399,7 +399,8 @@ impl Cmt {
         }
         let size = self.cells.len() as u64;
         let k = self.config.arity;
-        let coords = spine::frontier_for_size(size, k);
+        let coords =
+            spine::frontier_for_size(size, spine::Arity::new(k).ok_or(Error::InvalidArity(k))?);
         let mut frontiers: Vec<(u64, Vec<Vec<u8>>)> = Vec::with_capacity(self.states.len());
         // Iterate states mutably for peak_digest's defensive cache-healing fallback.
         let mut states = self.states;

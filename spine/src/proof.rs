@@ -133,10 +133,11 @@ pub fn verify_inclusion_path_structure(skeleton: &[SkeletonStep], path: &[ProofS
         return false;
     }
     let d = path.len() - skeleton.len();
-    path[d..]
-        .iter()
-        .zip(skeleton.iter())
-        .all(|(step, shape)| step.shape() == *shape)
+    path.get(d..).is_some_and(|tail| {
+        tail.iter()
+            .zip(skeleton.iter())
+            .all(|(step, shape)| step.shape() == *shape)
+    })
 }
 
 /// Reconstruct the raw root from an inclusion proof path and its trusted

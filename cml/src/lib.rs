@@ -43,7 +43,7 @@ pub use engine::{
 pub use error::{Error, Result};
 pub use schedule::reduction_count;
 // The spine surface a CML consumer needs directly.
-pub use spine::{Hasher, Subtree, evaluate, frontier_for_size, nary_mr, null_digest};
+pub use spine::{Arity, Hasher, Subtree, evaluate, frontier_for_size, nary_mr, null_digest};
 // The structural snapshot facet a CML seal freezes is the general spine Seal;
 // re-exported so a CML consumer reaches it through `cml::*`.
 pub use spine::{RunExtent, Seal};

@@ -104,6 +104,6 @@ pub use cml::mountain::{bag_peaks, mountain_skeleton};
 // topologies are reachable through it.
 pub use cmt::{rebalanced_bag, rebalanced_skeleton};
 pub use spine::{
-    Hasher, LeafProof, Meta, RunExtent, Seal, SkeletonStep, Subtree, count_leaves, evaluate,
+    Arity, Hasher, LeafProof, Meta, RunExtent, Seal, SkeletonStep, Subtree, count_leaves, evaluate,
     frontier_for_size, hasher, mr, nary_mr, null_digest, subtree, topology, within_subtree_path,
 };

@@ -247,7 +247,10 @@ fn record_frontier(
     sizes_seen: &mut BTreeSet<u64>,
 ) {
     sizes_seen.insert(size);
-    coord_history.extend(frontier_for_size(size, arity));
+    coord_history.extend(frontier_for_size(
+        size,
+        polydigest::Arity::new(arity).expect("valid arity"),
+    ));
 }
 
 /// Assert every coordinate in `coords` reads back identically from `git`
@@ -584,7 +587,10 @@ fn fork_merge_of_two_opaque_peaks_keeps_the_superseded_nodes() {
         // Fixture sanity: 3 leaves at arity 2 must resume to two peaks --
         // the precondition the defect needs (folding is only ever needed to
         // combine two or more peaks).
-        assert_eq!(frontier_for_size(3, arity).len(), 2);
+        assert_eq!(
+            frontier_for_size(3, polydigest::Arity::new(arity).expect("valid arity")).len(),
+            2
+        );
 
         let (_dir_dst, repo_dst) = init_repo(HashKind::Sha1);
         let git_storage =

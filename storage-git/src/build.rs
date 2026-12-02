@@ -91,14 +91,16 @@ pub(crate) struct OldState {
     pub has_leaves: bool,
 }
 
-fn node_path(alg_id: u64, height: u32, left: u64) -> String {
-    let mut segs = vec![
-        TOP_LEVEL_NODES.to_string(),
-        hex16(alg_id),
-        hex2(u64::from(height)),
-    ];
+/// The tree path of a node, or `InvalidOperation` for a height that does not
+/// fit the layout's two hex digits. A perfect subtree of arity `>= 2` over a
+/// `u64` log is at most height 63, so no real node is rejected.
+fn node_path(alg_id: u64, height: u32, left: u64) -> Result<String, Error> {
+    let height = u8::try_from(height).map_err(|_| {
+        Error::InvalidOperation(format!("node height {height} exceeds the layout's 255"))
+    })?;
+    let mut segs = vec![TOP_LEVEL_NODES.to_string(), hex16(alg_id), hex2(height)];
     segs.extend(trimmed_key_segments(left));
-    segs.join("/")
+    Ok(segs.join("/"))
 }
 
 fn leaf_path(index: u64) -> String {
@@ -231,7 +233,7 @@ pub(crate) fn apply(
                     let node_blob = gitutil::write_blob(repo, n.hash)?;
                     editor
                         .upsert(
-                            node_path(n.alg_id, n.height, n.left).as_str(),
+                            node_path(n.alg_id, n.height, n.left)?.as_str(),
                             EntryKind::Blob,
                             node_blob,
                         )
@@ -250,7 +252,7 @@ pub(crate) fn apply(
                     let node_blob = gitutil::write_blob(repo, n.hash)?;
                     editor
                         .upsert(
-                            node_path(n.alg_id, n.height, n.left).as_str(),
+                            node_path(n.alg_id, n.height, n.left)?.as_str(),
                             EntryKind::Blob,
                             node_blob,
                         )
@@ -284,7 +286,7 @@ pub(crate) fn apply(
                     let node_blob = gitutil::write_blob(repo, n.hash)?;
                     editor
                         .upsert(
-                            node_path(n.alg_id, n.height, n.left).as_str(),
+                            node_path(n.alg_id, n.height, n.left)?.as_str(),
                             EntryKind::Blob,
                             node_blob,
                         )
@@ -319,7 +321,7 @@ pub(crate) fn apply(
                         let node_blob = gitutil::write_blob(repo, n.hash)?;
                         editor
                             .upsert(
-                                node_path(n.alg_id, n.height, n.left).as_str(),
+                                node_path(n.alg_id, n.height, n.left)?.as_str(),
                                 EntryKind::Blob,
                                 node_blob,
                             )

@@ -172,7 +172,11 @@ fn nary_mth(hasher: &dyn Hasher, leaves: &[Vec<u8>], k: usize) -> Vec<u8> {
 
     // Bag the frontier peaks with the MMR backward-bag — the log's commitment
     // under the migration (replacing the old rebalanced rightmost-`k` grouping).
-    eml::bag_peaks(hasher, &frontier, k as u64)
+    eml::bag_peaks(
+        hasher,
+        &frontier,
+        eml::Arity::new(k as u64).expect("valid arity"),
+    )
 }
 
 // Recursively calculates the subtree root matching Definition 14c
@@ -217,7 +221,11 @@ fn recursive_subtree_root(hasher: &dyn Hasher, leaves: &[Vec<u8>], k: usize) -> 
 
         // A non-perfect range's root is the MMR backward-bag of its perfect
         // frontier components — matching the engine's `reconstruct_subtree_root`.
-        eml::bag_peaks(hasher, &component_hashes, k as u64)
+        eml::bag_peaks(
+            hasher,
+            &component_hashes,
+            eml::Arity::new(k as u64).expect("valid arity"),
+        )
     }
 }
 
