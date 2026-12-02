@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
+use ckt::Batch;
 use cml::engine::{self, AlgView};
 use cml::{LogKind, reduction_count};
 use spine::{Arity, Hasher, Subtree, constant_time_eq, fold_frontier, frontier_for_size, nary_mr};
@@ -783,6 +784,28 @@ impl<S: Storage> NaryMerkleLog<S> {
         self.count = staged.count;
         self.kind = staged.kind;
         Ok(())
+    }
+
+    /// [`Self::commit`] `staged` together with each keyed tree's [`Batch`]
+    /// under its namespace (as [`crate::Namespaced`] names it): the append's
+    /// ops and every batch's guarded puts and deletes are one atomic
+    /// [`Storage::apply`], so the log and the trees all advance or none do.
+    ///
+    /// # Errors
+    ///
+    /// [`LogError::StaleStaged`] as for [`Self::commit`]; a storage error if
+    /// `apply` fails, which includes any batch whose root record is no
+    /// longer the one it was computed from. Either way nothing is written.
+    pub async fn commit_with(
+        &mut self,
+        staged: Staged<S>,
+        keyed: &[(&[u8], Batch)],
+    ) -> Result<(), S::Error> {
+        let _ = (staged, keyed);
+        Err(LogError::CorruptedMetadata {
+            alg_id: 0,
+            reason: "commit_with is not implemented".to_string(),
+        })
     }
 
     fn generation(&self) -> Generation {

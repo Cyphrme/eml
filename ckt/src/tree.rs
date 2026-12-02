@@ -3,7 +3,7 @@
 //! Every change recomputes the node for the touched group from the
 //! definition: a group of at most [`BUCKET_CAPACITY`] entries is a bucket,
 //! a larger one an interior node. Split, branch, merge, `bucket_change` and
-//! the compression in `rebuild` are separate functions, each the definition
+//! the compression in `rebuild_node` are separate functions, each the definition
 //! applied to one side of the capacity; the bucket rule selects among them.
 
 use std::sync::Arc;
@@ -133,7 +133,7 @@ fn remove_at<T>(v: &mut Vec<T>, i: usize) {
 /// The digest at position `i` of every family's list.
 fn column(lists: &Lists, i: usize) -> Vec<Vec<u8>> {
     // A list is as long as its node's shape: checked when the records are
-    // read, and kept in step by `rebuild`.
+    // read, and kept in step by `rebuild_node`.
     lists
         .iter()
         .map(|l| l.get(i).cloned().unwrap_or_default())
@@ -497,6 +497,32 @@ impl Tree {
         self.root = root;
         self.root_bytes = current;
         Ok(())
+    }
+
+    /// Replace the tree held in `store` with the one `entries` define, in
+    /// ascending key order: afterwards the store holds exactly the records
+    /// of a tree built from `entries` alone, and no record of what was there
+    /// before. The old tree stays the tree until the closing write of the
+    /// root record. Families stay as they are.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Store`], [`Error::Corrupt`], [`Error::KeyTooLong`].
+    pub async fn rebuild<R, S, I, K, V>(
+        &mut self,
+        store: &R,
+        sink: &mut S,
+        entries: I,
+    ) -> Out<(), R>
+    where
+        R: KeyedReader,
+        S: BatchSink<Error = R::Error>,
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<[u8]>,
+        V: AsRef<[u8]>,
+    {
+        let _ = (store, sink, entries);
+        Err(corrupt(vec![], "rebuild is not implemented"))
     }
 
     /// Remove family `alg`: one atomic write takes it out of the root record,
@@ -875,7 +901,7 @@ impl Tree {
 
     /// Recompute an interior node after one change below or at it, and say
     /// what the group above it is now.
-    async fn rebuild<R: KeyedReader>(
+    async fn rebuild_node<R: KeyedReader>(
         &mut self,
         store: &R,
         b: &mut Batch,
@@ -1030,7 +1056,7 @@ impl Tree {
                             lists,
                             byte: 0,
                         };
-                        break (self.rebuild(store, b, f, Delta::Own(new)).await?, old);
+                        break (self.rebuild_node(store, b, f, Delta::Own(new)).await?, old);
                     };
                     let off = usize::from(own.is_some());
                     at = kids
@@ -1058,7 +1084,7 @@ impl Tree {
         };
         while let Some(f) = frames.pop() {
             let byte = f.byte;
-            out = self.rebuild(store, b, f, Delta::Kid(byte, out)).await?;
+            out = self.rebuild_node(store, b, f, Delta::Kid(byte, out)).await?;
         }
         b.root.count = out.as_ref().map_or(0, |r| r.count);
         b.root.prefix = out.as_ref().map_or_else(Vec::new, |r| r.prefix.clone());
