@@ -6,7 +6,7 @@
 # source only, both red on any hit:
 #
 #   1. clippy: unwrap_used, expect_used, panic, unreachable, todo,
-#      unimplemented.
+#      unimplemented, indexing_slicing.
 #   2. check_no_asserts.py: assert!/assert_eq!/assert_ne!/debug_assert*!
 #      outside #[cfg(test)] items, and any allow of the lints above that
 #      lacks a `reason` or is crate-wide (`#![allow(..)]`); neither is
@@ -31,13 +31,11 @@
 #   assert sites:  a marker comment on the same or preceding line:
 #       // no-panic-ok: <reason>
 #
-# Not enforced: clippy::indexing_slicing. It was measured at the E0 base
-# and is reported by `./check_no_panic.sh --indexing` (informational,
-# always exit 0). Enabling it is a policy choice; see the E0 report.
-#
+#   indexing sites: the same allow form, e.g.
+#       #[allow(clippy::indexing_slicing, reason = "...")]
+
 # Usage:
 #   ./check_no_panic.sh              # the gate
-#   ./check_no_panic.sh --indexing   # count indexing_slicing sites only
 
 set -euo pipefail
 
@@ -51,15 +49,10 @@ LINTS=(
     -W clippy::unreachable
     -W clippy::todo
     -W clippy::unimplemented
+    -W clippy::indexing_slicing
 )
 WANT=(clippy::unwrap_used clippy::expect_used clippy::panic
-    clippy::unreachable clippy::todo clippy::unimplemented)
-MODE=gate
-if [[ "${1:-}" == "--indexing" ]]; then
-    LINTS=(-W clippy::indexing_slicing)
-    WANT=(clippy::indexing_slicing)
-    MODE=indexing
-fi
+    clippy::unreachable clippy::todo clippy::unimplemented clippy::indexing_slicing)
 
 mkdir -p "$SCRIPT_DIR/target"
 
@@ -103,8 +96,6 @@ if [[ -n "$hits" ]]; then
     total=$(echo "$hits" | wc -l)
 fi
 echo "clippy total: $total"
-[[ "$MODE" == indexing ]] && exit 0
-
 echo "--- asserts outside tests:"
 asserts=0
 python3 "$SCRIPT_DIR/check_no_asserts.py" || asserts=$?

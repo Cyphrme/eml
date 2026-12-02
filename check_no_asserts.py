@@ -17,7 +17,7 @@ from collections import Counter
 SKIP_CRATES = {"cmt", "examples", "fuzz"}
 ASSERT = re.compile(r"\b(?:debug_)?assert(?:_eq|_ne)?!")
 MARKER = re.compile(r"//\s*no-panic-ok:\s*\S")
-PANIC_LINTS = r"clippy::(?:unwrap_used|expect_used|panic|unreachable|todo|unimplemented)\b"
+PANIC_LINTS = r"clippy::(?:unwrap_used|expect_used|panic|unreachable|todo|unimplemented|indexing_slicing)\b"
 ALLOW = re.compile(r"#(!?)\[\s*(?:allow|expect)\s*\((?P<body>[^\]]*?" + PANIC_LINTS + r"[^\]]*)\)\s*\]")
 TEST_ATTR = re.compile(r"#\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]")
 
