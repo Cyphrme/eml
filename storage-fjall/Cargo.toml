@@ -26,4 +26,4 @@ sha2 = "0.10"
 tempfile = "3"
 smol = "2"
 proptest = "1"
-ckt       = { version = "0.1", path = "../ckt", package = "canonical-kt" }
+ckt       = { version = "0.2", path = "../ckt", package = "canonical-kt" }
