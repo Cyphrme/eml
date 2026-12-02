@@ -167,8 +167,9 @@ pub async fn a_stale_batch_refuses_the_whole_write<S: Storage>(s: S) {
         staged.append_leaf(b"second").expect("append");
         let stale_a = batch_for(&mut log, b"a", &entries(30, 3)).await;
         let good_b = batch_for(&mut log, b"b", &entries(30, 4)).await;
-        // Move tree `a` under the stale batch's feet.
-        let mover = batch_for(&mut log, b"a", &entries(5, 5)).await;
+        // Move tree `a` under the stale batch's feet: different entries each
+        // round, or the second round's write would leave the root as it was.
+        let mover = batch_for(&mut log, b"a", &entries(5, 5 + u8::from(stale_first))).await;
         Namespaced::new(log.storage_mut(), b"a")
             .write(mover)
             .await

@@ -17,6 +17,7 @@ use cml::engine::{self, AlgView};
 use cml::{LogKind, reduction_count};
 use spine::{Arity, Hasher, Subtree, constant_time_eq, fold_frontier, frontier_for_size, nary_mr};
 
+use crate::keyed::Guarded;
 use crate::log_error::{LogError, LogResult as Result};
 use crate::root::{
     combined_root, committed_active_algs, committed_active_at, validate_committed_epochs,
@@ -775,7 +776,7 @@ impl<S: Storage> NaryMerkleLog<S> {
             return Err(LogError::StaleStaged);
         }
         if !staged.ops.is_empty() {
-            apply_ops(&mut self.storage, &staged.ops)
+            apply_ops(&mut self.storage, &staged.ops, &[])
                 .await
                 .map_err(LogError::Storage)?;
         }
@@ -796,16 +797,27 @@ impl<S: Storage> NaryMerkleLog<S> {
     /// [`LogError::StaleStaged`] as for [`Self::commit`]; a storage error if
     /// `apply` fails, which includes any batch whose root record is no
     /// longer the one it was computed from. Either way nothing is written.
+    /// Each namespace should appear once: two batches under one namespace
+    /// were computed from the same root record, so both guards pass and the
+    /// second overwrites the first.
     pub async fn commit_with(
         &mut self,
         staged: Staged<S>,
         keyed: &[(&[u8], Batch)],
     ) -> Result<(), S::Error> {
-        let _ = (staged, keyed);
-        Err(LogError::CorruptedMetadata {
-            alg_id: 0,
-            reason: "commit_with is not implemented".to_string(),
-        })
+        if staged.base != self.generation() {
+            return Err(LogError::StaleStaged);
+        }
+        let guarded: Vec<Guarded<'_>> = keyed.iter().map(|(ns, b)| Guarded::new(ns, b)).collect();
+        let after: Vec<WriteOp<'_>> = guarded.iter().flat_map(Guarded::ops).collect();
+        apply_ops(&mut self.storage, &staged.ops, &after)
+            .await
+            .map_err(LogError::Storage)?;
+        // Storage committed: adopt the staged state, with no await between.
+        self.algs = staged.algs;
+        self.count = staged.count;
+        self.kind = staged.kind;
+        Ok(())
     }
 
     fn generation(&self) -> Generation {

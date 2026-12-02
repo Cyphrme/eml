@@ -50,6 +50,51 @@ impl<'a, S: Storage> Namespaced<'a, S> {
     }
 }
 
+/// A [`Batch`] encoded for one namespace: the owned keys the guarded
+/// [`WriteOp`]s borrow. The one encoding of a batch into a store, shared by
+/// [`Namespaced`]'s write and [`crate::NaryMerkleLog::commit_with`].
+pub(crate) struct Guarded<'b> {
+    root: Vec<u8>,
+    expected: Option<&'b [u8]>,
+    puts: Vec<(Vec<u8>, &'b [u8])>,
+    deletes: Vec<Vec<u8>>,
+}
+
+impl<'b> Guarded<'b> {
+    /// `batch` under `namespace`, which is the plain namespace bytes.
+    pub(crate) fn new(namespace: &[u8], batch: &'b Batch) -> Self {
+        Self::under(&encode_namespace(namespace), batch)
+    }
+
+    fn under(prefix: &[u8], batch: &'b Batch) -> Self {
+        let key = |k: &[u8]| [prefix, k].concat();
+        Self {
+            root: key(ROOT_KEY),
+            expected: batch.expected_root(),
+            puts: batch
+                .puts()
+                .iter()
+                .map(|(k, v)| (key(k), v.as_slice()))
+                .collect(),
+            deletes: batch.deletes().iter().map(|k| key(k)).collect(),
+        }
+    }
+
+    /// The root guard, then the puts, then the deletes.
+    pub(crate) fn ops(&self) -> impl Iterator<Item = WriteOp<'_>> {
+        std::iter::once(WriteOp::ExpectKeyed {
+            key: &self.root,
+            value: self.expected,
+        })
+        .chain(
+            self.puts
+                .iter()
+                .map(|(key, value)| WriteOp::PutKeyed { key, value }),
+        )
+        .chain(self.deletes.iter().map(|key| WriteOp::DeleteKeyed { key }))
+    }
+}
+
 impl<S: Storage> KeyedReader for Namespaced<'_, S> {
     type Error = S::Error;
 
@@ -62,23 +107,8 @@ impl<S: Storage> BatchSink for Namespaced<'_, S> {
     type Error = S::Error;
 
     async fn write(&mut self, batch: Batch) -> Result<(), Self::Error> {
-        let root = self.key(ROOT_KEY);
-        let puts: Vec<(Vec<u8>, &[u8])> = batch
-            .puts()
-            .iter()
-            .map(|(k, v)| (self.key(k), v.as_slice()))
-            .collect();
-        let deletes: Vec<Vec<u8>> = batch.deletes().iter().map(|k| self.key(k)).collect();
-        let mut ops = Vec::with_capacity(1 + puts.len() + deletes.len());
-        ops.push(WriteOp::ExpectKeyed {
-            key: &root,
-            value: batch.expected_root(),
-        });
-        ops.extend(
-            puts.iter()
-                .map(|(key, value)| WriteOp::PutKeyed { key, value }),
-        );
-        ops.extend(deletes.iter().map(|key| WriteOp::DeleteKeyed { key }));
+        let guarded = Guarded::under(&self.prefix, &batch);
+        let ops: Vec<WriteOp<'_>> = guarded.ops().collect();
         self.store.apply(&ops).await
     }
 }

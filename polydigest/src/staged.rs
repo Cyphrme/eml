@@ -79,10 +79,12 @@ impl StagedOp {
     }
 }
 
-/// Write every staged op to `storage` in one atomic [`Storage::apply`].
+/// Write every staged op to `storage`, then `after`, in one atomic
+/// [`Storage::apply`].
 pub(crate) async fn apply_ops<S: Storage>(
     storage: &mut S,
     ops: &[StagedOp],
+    after: &[WriteOp<'_>],
 ) -> std::result::Result<(), S::Error> {
     // The borrowed `NodeWrite`s each `WriteOp` points into must outlive the
     // op slice, so they are built first, one vector per op.
@@ -115,6 +117,7 @@ pub(crate) async fn apply_ops<S: Storage>(
             },
             StagedOp::AppendSubtree { at, .. } => WriteOp::AppendSubtree { at: *at, nodes },
         })
+        .chain(after.iter().copied())
         .collect();
     storage.apply(&write_ops).await
 }
