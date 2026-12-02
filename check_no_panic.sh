@@ -21,9 +21,9 @@
 # every crate; a deny would stop at the first failing crate and hide the
 # dependents. The script itself fails on any hit.
 #
-# Excluded: `cmt/` (node E3 deletes it) and `examples/` (worked examples,
-# not shipped library code). Clippy still compiles them as path
-# dependencies, so their diagnostics are filtered from the report.
+# Excluded: `examples/` (worked examples, not shipped library code). Clippy
+# still compiles them as path dependencies, so their diagnostics are
+# filtered from the report.
 #
 # Allowed forms for a justified site. Nothing else is accepted.
 #   clippy sites:  an allow on the line or item, carrying a reason:
@@ -61,7 +61,7 @@ mkdir -p "$SCRIPT_DIR/target"
 find . -path ./target -prune -o -path ./fuzz -prune -o -name lib.rs -path '*/src/*' -print0 |
     xargs -0 touch
 
-cargo clippy --workspace --exclude canonical-mt --exclude eml-examples \
+cargo clippy --workspace --exclude eml-examples \
     --lib --bins --message-format=json -- "${LINTS[@]}" >"$SCRIPT_DIR/target/.no-panic.json" 2>"$SCRIPT_DIR/target/.no-panic.err" || {
     tail -20 "$SCRIPT_DIR/target/.no-panic.err"
     echo "FAIL: clippy did not complete" >&2
@@ -86,7 +86,7 @@ for raw in sys.stdin:
         print("%s:%d:%d: %s" % (s["file_name"], s["line_start"], s["column_start"], code))
 ' "${WANT[@]}" <"$SCRIPT_DIR/target/.no-panic.json" >"$SCRIPT_DIR/target/.no-panic.hits"
 # A parser failure must not read as "clean": set -e aborts here on it.
-hits="$(grep -vE '^(cmt|examples)/' "$SCRIPT_DIR/target/.no-panic.hits" | sort -u || true)"
+hits="$(grep -vE '^examples/' "$SCRIPT_DIR/target/.no-panic.hits" | sort -u || true)"
 
 total=0
 if [[ -n "$hits" ]]; then

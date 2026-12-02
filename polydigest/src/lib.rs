@@ -18,17 +18,10 @@
 //! epoch facet over a structural [`spine::Seal`]); the structural `Seal` carries
 //! no epoch field (D13). The [`fill`] operation and the [`SnapshotProof`] are the
 //! trustless verification and aggregate-proof surfaces over a `Sealed`.
-//!
-//! The append-only driver above is `polydigest(cml)`; its mutable peer is
-//! [`EpochTree`] (`polydigest(cmt)`), the same combinator lifting a [`cmt::Cmt`]: the
-//! binding/combined root over the per-algorithm member roots and the combined
-//! [`Sealed`] currency, with the mutable tree's trivial active-from-genesis
-//! timeline.
 
 pub mod binding_proof;
 pub mod evolution;
 pub mod filling;
-pub mod mutable;
 pub mod root;
 pub mod seal;
 pub mod snapshot;
@@ -55,9 +48,8 @@ pub use cml::proof::{
 pub use cml::reduction_count;
 pub use error::{Error, Result};
 pub use evolution::{verify_consistency_with_coupling, verify_epoch_evolution};
-pub use filling::{FillError, FillKind, FilledTree, fill};
+pub use filling::{FillError, FilledTree, fill};
 pub use log_error::{LogError, LogResult};
-pub use mutable::{CmtConfig, CmtError, CmtResult, EpochTree};
 pub use root::{
     AuditPayload, CouplingProof, NullRun, VerifierConfig, all_null_runs, combined_root,
     committed_active_algs, committed_active_at, null_runs_are_trivial, null_runs_for_alg,
@@ -99,10 +91,6 @@ pub mod proof {
 // peak fold (the `bag` a `Seal` member root is folded with). Re-exported so the
 // `eml` facade reaches its topology through the combinator.
 pub use cml::mountain::{bag_peaks, mountain_skeleton};
-// The mutable tree's concrete rebalanced topology — the peer the `emt` facade
-// supplies (its skeleton and peak fold). The combinator lifts both, so both
-// topologies are reachable through it.
-pub use cmt::{rebalanced_bag, rebalanced_skeleton};
 pub use spine::{
     Arity, Hasher, LeafProof, Meta, RunExtent, Seal, SkeletonStep, Subtree, count_leaves, evaluate,
     frontier_for_size, hasher, mr, nary_mr, null_digest, subtree, topology, within_subtree_path,

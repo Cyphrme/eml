@@ -12,7 +12,7 @@
 //!
 //! The peaks are bagged with the **established fold**: repeatedly group the
 //! rightmost `k` into one [`nary_mr`](spine::nary_mr) node, exactly the shape the
-//! structural `fold_frontier` and `cmt::shape::build` produce. So [`bag_peaks`]
+//! structural `fold_frontier` produces. So [`bag_peaks`]
 //! is byte-identical to that fold at every arity, and the MMR commitment **root
 //! is unchanged** from the pre-MMR log — durability is bought entirely in the
 //! *proof*, not by re-rooting the commitment.
@@ -45,8 +45,7 @@
 //! it to the member root, and [`mountain_skeleton`] walks it to the per-step
 //! `(position, sibling_count)` skeleton the [`spine`] verifier pins a proof
 //! against. Deriving both from one shape is what keeps the producer's fold and
-//! the verifier's skeleton in lockstep (the same discipline `cmt::shape` uses for
-//! the rebalanced tree).
+//! the verifier's skeleton in lockstep.
 
 use spine::{Arity, Hasher, ProofStep, SkeletonStep, fold_frontier, frontier_for_size, nary_mr};
 
@@ -69,8 +68,8 @@ pub enum BagNode {
 /// for an empty peak set (a non-empty log always has at least one peak).
 ///
 /// The peaks are grouped by repeatedly folding the **rightmost `k`** into one bag
-/// node — the same shape `cmt::shape::build` produces — so `bag_peaks` over
-/// this shape is byte-identical to that fold at every arity, and the MMR
+/// node — the same shape the structural `fold_frontier` produces — so
+/// `bag_peaks` over this shape is byte-identical to that fold at every arity, and the MMR
 /// commitment **root is unchanged** from the pre-MMR log. Durability does not
 /// come from the bag's associativity; it comes from what the *proof* points at
 /// (prove-to-peak), so the bag stays the established fold and only the inclusion

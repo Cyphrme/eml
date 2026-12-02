@@ -2,8 +2,7 @@
 
 **Tier L2 — a single-algorithm canonical library.** canonical-ml is the **append-only**
 engine over the structural Merkle Spine (`merkle-spine`). It is the append-only peer of the
-mutable canonical-mt tree; both build on `merkle-spine` and neither depends on the other. 
-The one currency they exchange is the spine's general structural `Seal`.
+mutable canonical-kt tree; both build on `merkle-spine` and neither depends on the other.
 
 ## Role
 
@@ -14,7 +13,7 @@ CML (Canonical Merkle Log) owns one algorithm's append-only mechanism:
 - **The member-root fold** — one algorithm's raw root, the fold of its frontier
   peaks.
 - **Append-only consistency** — the `ConsistencyProof` (append-only prefix), sound
-  here precisely because the log only ever grows. It is the proof a mutable tree
+  here precisely because the log only ever grows. It is the proof a keyed tree
   cannot offer.
 - **Inclusion and leaf proof generation**, verified in the spine.
 - **The structural snapshot facet** — the frontier peaks a `spine::Seal` freezes,
@@ -36,17 +35,17 @@ a CML seal produces is the general `spine::Seal`; the epoch facet over it is
 merkle-spine  ◄── the structural core
   │
   ├── canonical-ml  ◄── this crate (append-only)
-  └── canonical-mt      (mutable)
+  └── canonical-kt      (keyed, mutable)
         │
-      polydigest (the combinator that lifts both; polydigest(canonical-ml) is EML)
+      polydigest (the combinator that lifts canonical-ml)
         │
-      EML / EMT / ETL  (k=2 instantiations)
+      EML  (k=2 instantiation: polydigest(canonical-ml))
 ```
 
 ## Further reading
 
 - `merkle-spine` — the structural core this library builds on.
-- `canonical-mt` — the mutable peer; both exchange `Seal`.
+- `canonical-kt` — the keyed mutable peer; it does not depend on this crate.
 - `polydigest` — the combinator that lifts canonical-ml to EML with the
   activation timeline and binding root.
 - [`../docs/architecture.md`](../docs/architecture.md) — the full design.

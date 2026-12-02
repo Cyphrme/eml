@@ -15,7 +15,7 @@
 #
 # check_no_panic.sh is the E0 no-panic gate: no unwrap/expect/panic!/
 # unreachable!/todo!/unimplemented!/assert* outside tests. Its comments state
-# the scope (cmt/ and examples/ excluded) and the allowed justification form.
+# the scope (examples/ excluded) and the allowed justification form.
 #
 # Usage:
 #   ./check_acceptance.sh

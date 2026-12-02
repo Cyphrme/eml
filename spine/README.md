@@ -8,8 +8,8 @@ payoff. It is **epoch-free** and depends on nothing.
 
 The Spine is a plain canonical Merkle structure — a generic, infinitely reusable
 core with no notion of algorithms, activation, or epochs. Everything concrete is
-added above it: the single-algorithm libraries (`cml` / `cmt`) and then the `polydigest`
-combinator that lifts them across N algorithms.
+added above it: the libraries (`canonical-ml` / `canonical-kt`) and then the `polydigest`
+combinator that lifts `cml` across N algorithms.
 
 What the Spine provides:
 
@@ -46,16 +46,16 @@ substrate. The spine names no epoch concept.
 merkle-spine  ◄── the structural core (this crate)
   │
   ├── canonical-ml (append-only, single-algorithm)
-  └── canonical-mt (mutable, single-algorithm)
+  └── canonical-kt (keyed, mutable)
+
+      polydigest (the combinator over canonical-ml)
         │
-      polydigest (the combinator: polydigest over both)
-        │
-      EML / EMT / ETL  (k=2 instantiations)
+      EML  (k=2 instantiation)
 ```
 
 ## Further reading
 
-- `canonical-ml` / `canonical-mt` — the single-algorithm canonical libraries over this core.
+- `canonical-ml` / `canonical-kt` — the canonical libraries over this core.
 - `polydigest` — the combinator that adds the multi-algorithm dimension.
 - [`../docs/architecture.md`](../docs/architecture.md) — the full design.
 - `proofs/lean/` — the machine-checked structural theorems.

@@ -1,7 +1,7 @@
 //! Fjall-backed persistence backend for the EML append-only library.
 //!
 //! Implements the library's generic `Storage` trait, so it serves any EML
-//! instantiation (eml, emt, …) rather than a specific one.
+//! instantiation (eml, …) rather than a specific one.
 //!
 //! # Scoping
 //!

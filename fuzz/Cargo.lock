@@ -178,13 +178,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "canonical-mt"
-version = "0.1.0"
-dependencies = [
- "merkle-spine",
-]
-
-[[package]]
 name = "cc"
 version = "1.2.62"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -449,7 +442,6 @@ name = "polydigest"
 version = "0.2.1"
 dependencies = [
  "canonical-ml",
- "canonical-mt",
  "merkle-spine",
 ]
 

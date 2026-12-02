@@ -1,6 +1,6 @@
 //! `Seal` — the general structural commitment lattice.
 //!
-//! Every freeze of a tree — mutable or append-only — produces a `Seal`. There
+//! Every freeze of a tree produces a `Seal`. There
 //! is exactly one structural commitment type, and it carries the **resumable
 //! frontier**: per algorithm, the digests of the perfect k-ary subtrees that
 //! [`frontier_for_size`](crate::topology::frontier_for_size) names at the sealed
@@ -28,8 +28,7 @@
 //! - each algorithm's **member root** is the consumer's *bag* of its frontier peaks
 //!   ([`Seal::member_root`]) — the raw per-algorithm root the leaves authenticate against. The
 //!   `Seal` stores peaks only and is topology-agnostic: how peaks bag into one root (an append-only
-//!   log's mountain backward-bag, a mutable tree's rebalanced fold) is supplied by the consumer,
-//!   not owned here;
+//!   log's mountain backward-bag) is supplied by the consumer, not owned here;
 //! - the **canonicalization run-extents** are the height `>= 1` frontier nodes, derived from
 //!   `(tree_size, arity)` alone ([`Seal::run_extents`]).
 //!
@@ -227,7 +226,7 @@ impl Seal {
     /// The `Seal` stores peaks only and is **topology-agnostic**: how the peaks
     /// bag into one root is the consumer's choice, supplied as
     /// `bag(hasher, peaks, arity)` — the append-only log passes its mountain
-    /// backward-bag, the mutable tree its rebalanced fold. The same `bag` applies
+    /// backward-bag. The same `bag` applies
     /// to every algorithm (one topology per structure).
     ///
     /// `hashers` resolves an algorithm's own hash; an algorithm with no hasher
@@ -347,8 +346,7 @@ mod tests {
 
     /// A generic rightmost-`k` grouping bag, used here only to exercise the
     /// `Seal`'s topology-agnostic peak-storage mechanism. A real consumer
-    /// supplies its own (the log's mountain backward-bag, the tree's rebalanced
-    /// fold); the `Seal` itself owns no topology.
+    /// supplies its own (the log's mountain backward-bag); the `Seal` itself owns no topology.
     fn test_bag(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: Arity) -> Vec<u8> {
         use crate::mr::nary_mr;
         use crate::topology::fold_frontier;

@@ -116,9 +116,9 @@ structural reading of the Rust that a reviewer must confirm; the `#guard`s do
 | Lean | Rust | Notes (inspection-only) |
 | --- | --- | --- |
 | `naryMr` | `nary_mr` (`spine/src/mr.rs:11`) | empty→`empty()`, singleton→child unchanged, all children equal→that value (general collapse; all-null→`null()` the dominant instance), else `node(children)` |
-| `mergeTopD` / `mergeTopDN` / `appendCell` / `buildStackGo` / `buildStackCells` | push-then-merge loop in `append_leaf` / `append_subtree` (`cmt/src/tree.rs:925`, merge via `nary_mr` at `:949`) | push the cell, run `reduction_count` merges of the top `k` |
+| `mergeTopD` / `mergeTopDN` / `appendCell` / `buildStackGo` / `buildStackCells` | push-then-merge loop `carry` (`cml/src/engine.rs`), driven by `append_leaf` / `append_subtree`; merge via `nary_mr` | push the cell, run `reduction_count` merges of the top `k` |
 | `perfectRoot` | the canonical perfect-subtree fold that same loop realizes (no standalone Rust fn) | `kary_bridge` proves the stack machine equals this decomposition |
-| `foldFrontierRoot` / `karyRoot` | `compute_root_from_state` (`cmt/src/tree.rs:315`) | merge rightmost `k` while `> k` remain, then one final `nary_mr` |
+| `foldFrontierRoot` / `karyRoot` | `bag_peaks` (`cml/src/mountain.rs`) over `spine::fold_frontier` | merge rightmost `k` while `> k` remain, then one final `nary_mr` |
 | `StructureOK` | `verify_inclusion_path_structure` (`spine/src/proof.rs:489`) | skeleton exists, `path.len ≥ skel.len`, trailing `skel.len` steps match shape (the skeleton it pins against is itself guard-pinned; this relation is not) |
 | `WellFormedSteps` | per-step guards in `reconstruct_inclusion_root` (`spine/src/proof.rs:561` zero-sibling reject, `:569` position bound) | canonical encoding |
 | `applyStepN` / `foldNary` | reconstruction fold in `reconstruct_inclusion_root` (`spine/src/proof.rs:550`; child-list build `:574`, `nary_mr` at `:585`) | `insertAt` ⟷ inserting `current` at `position` among siblings |
@@ -702,8 +702,8 @@ noncomputable def mergeTopDN (k : Nat) : Nat → List Digest → List Digest
   | c + 1, s => mergeTopDN k c (mergeTopD k s)
 
 /-- One append at index `idx`: push the cell, run the carry schedule.
-    Faithful to the merge loop of `append_leaf`/`append_subtree`
-    (`cmt/src/tree.rs`), which merges via `nary_mr`. -/
+    Faithful to the merge loop `carry` (`cml/src/engine.rs`) that
+    `append_leaf`/`append_subtree` drive, which merges via `nary_mr`. -/
 noncomputable def appendCell (k : Nat) (stack : List Digest) (cell : Digest)
     (idx : Nat) : List Digest :=
   mergeTopDN k (reductionCount k idx) (stack ++ [cell])
@@ -1006,7 +1006,7 @@ theorem kary_bridge (k : Nat) (hk : 2 ≤ k) (cells : List Digest) :
 /-- Fold the frontier stack to the spine root: merge the rightmost `k` while
     more than `k` remain, then one final `naryMr` (which also covers the
     empty → `emptyHash` and singleton-promotion cases). Mirrors
-    `compute_root_from_state` (`cmt/src/tree.rs`) and the fold described in
+    `spine::fold_frontier` (`spine/src/topology.rs`) and the fold described in
     `topology.rs` module docs. -/
 noncomputable def foldFrontierRoot (k : Nat) (stack : List Digest) : Digest :=
   if h : k < 2 ∨ stack.length ≤ k then naryMr stack

@@ -27,9 +27,8 @@ The re-exported driver still accepts any arity for callers that need a different
 merkle-spine → canonical-ml → polydigest → EML  (this: polydigest(canonical-ml) @ k=2)
 ```
 
-Compare the sibling instantiation:
-
-- **EMT** (`emt`) — the mutable peer, `polydigest(canonical-mt)` @ `k = 2`.
+The mutable peer is not an instantiation of this combinator: `canonical-kt` is
+a keyed tree over the same spine and cannot be sealed into this log.
 
 ## Further reading
 
