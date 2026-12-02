@@ -40,7 +40,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "==> cargo fmt --check"
 cargo fmt --check
 
-echo "==> (cd fuzz && cargo check --all-targets)"
-(cd fuzz && cargo check --all-targets)
+echo "==> (cd fuzz && cargo check --locked --all-targets)"
+(cd fuzz && cargo check --locked --all-targets)
 
 echo "All acceptance checks passed."
