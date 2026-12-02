@@ -288,18 +288,54 @@ impl Tree {
     /// The digest lists along `key`'s path in family `alg`, bucket first and
     /// the root node last: each list is one node's children as `nary_mr`
     /// folds them, so a verifier holding the root recomputes it level by
-    /// level from the member's leaf digest.
+    /// level from the member's leaf digest. A read only: it writes nothing
+    /// and the cache changes no answer.
     ///
     /// # Errors
     ///
-    /// [`Error::Store`] or [`Error::Corrupt`].
+    /// [`Error::UnknownFamily`], [`Error::KeyAbsent`] when `key` is not in
+    /// the tree, [`Error::Store`] or [`Error::Corrupt`].
     pub async fn opening<R: KeyedReader>(
         &mut self,
-        _store: &R,
+        store: &R,
         key: &[u8],
-        _alg: u64,
+        alg: u64,
     ) -> Out<Vec<Vec<Vec<u8>>>, R> {
-        Err(corrupt(key.to_vec(), "opening is not implemented"))
+        if !self.root.algs.contains(&alg) {
+            return Err(Error::UnknownFamily { alg });
+        }
+        // Root first while descending; reversed once the member is found.
+        let mut levels = vec![];
+        let mut at = self.start().pop();
+        while let Some(p) = at.take() {
+            if !key.starts_with(&p) {
+                break;
+            }
+            let shape = self.read_shape(store, None, &p).await?;
+            let dk = digest_key(alg, &p);
+            let raw = self.fetch(store, None, &dk).await?;
+            let raw = raw.ok_or_else(|| corrupt(dk.clone(), "record is missing"))?;
+            let list = decode_list(&raw).map_err(|r| corrupt(dk.clone(), r))?;
+            if list.len() != shape.arity() {
+                return Err(corrupt(dk, "digest record disagrees with the node's shape"));
+            }
+            levels.push(list);
+            let member = match shape {
+                Shape::Bucket(entries) => entries.iter().any(|(k, _)| k == key),
+                Shape::Interior { own, kids } => match key.get(p.len()) {
+                    None => own.is_some(),
+                    Some(&byte) => {
+                        at = kids.into_iter().find(|k| k.byte == byte).map(|k| k.prefix);
+                        false
+                    },
+                },
+            };
+            if member {
+                levels.reverse();
+                return Ok(levels);
+            }
+        }
+        Err(Error::KeyAbsent { key: key.to_vec() })
     }
 
     /// The prefix of every stored node, in a fixed order: a depth-first walk
