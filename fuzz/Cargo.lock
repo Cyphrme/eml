@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "canonical-ml"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "merkle-spine",
 ]
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "eml"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "polydigest",
 ]
@@ -398,7 +398,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "merkle-spine"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "parking"
@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "polydigest"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "canonical-ml",
  "merkle-spine",
