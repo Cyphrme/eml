@@ -124,3 +124,38 @@ proptest! {
         }
     }
 }
+
+/// `opening` is a membership read: a key that is not in the tree is
+/// `KeyAbsent` (whether the tree is empty, the key sits where a present
+/// one would, or it lies beyond every node), and an unregistered family is
+/// `UnknownFamily`, even for a present key.
+#[test]
+fn opening_refuses_an_absent_key_and_an_unregistered_family() {
+    let map = map_of(uniform_keys(300, 11));
+    let (store, mut tree) = built(&ALGS, 1 << 20, &map);
+    let present = map.keys().next().unwrap().clone();
+    let mut near = present.clone();
+    near.push(0);
+    let mut shorter = present.clone();
+    shorter.pop();
+    for absent in [near, shorter, vec![], vec![0xFF; 40]] {
+        assert!(
+            matches!(
+                run(tree.opening(&store, &absent, 1)),
+                Err(ckt::Error::KeyAbsent { ref key }) if *key == absent
+            ),
+            "absent key {absent:02x?}"
+        );
+    }
+    assert!(matches!(
+        run(tree.opening(&store, &present, 99)),
+        Err(ckt::Error::UnknownFamily { alg: 99 })
+    ));
+
+    let empty = Store::default();
+    let mut none = open(&empty, config(0), &ALGS);
+    assert!(matches!(
+        run(none.opening(&empty, b"k", 1)),
+        Err(ckt::Error::KeyAbsent { .. })
+    ));
+}

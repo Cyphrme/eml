@@ -21,6 +21,11 @@ pub enum Error<E> {
         /// The refused payload's length.
         len: usize,
     },
+    /// The key is not in the tree, so there is no opening for it.
+    KeyAbsent {
+        /// The absent key.
+        key: Vec<u8>,
+    },
     /// The family is already registered.
     DuplicateFamily {
         /// The family's algorithm id.
@@ -58,6 +63,7 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
             Self::PayloadTooLong { len } => {
                 write!(f, "payload of {len} bytes does not fit a record")
             },
+            Self::KeyAbsent { key } => write!(f, "key {key:02x?} is not in the tree"),
             Self::DuplicateFamily { alg } => write!(f, "family {alg} is already registered"),
             Self::UnknownFamily { alg } => write!(f, "family {alg} is not registered"),
             Self::MissingHasher { alg } => {
