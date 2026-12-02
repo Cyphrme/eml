@@ -34,10 +34,10 @@ use crate::subtree::Subtree;
 /// in the binding root).
 #[must_use]
 pub fn nary_mr(hasher: &dyn Hasher, children: &[&[u8]]) -> Vec<u8> {
-    match children.len() {
-        0 => hasher.empty(),
-        1 => children[0].to_vec(),
-        _ => {
+    match children {
+        [] => hasher.empty(),
+        [only] => only.to_vec(),
+        [first, ..] => {
             // Children are not required to share a width: a binding-root node
             // folds the member roots of *different* algorithms (D9), whose digests
             // legitimately differ in length. The node hash is the plain
@@ -48,8 +48,7 @@ pub fn nary_mr(hasher: &dyn Hasher, children: &[&[u8]]) -> Vec<u8> {
             // mis-cut root can never verify.
             // Collapse: if every child is the same value, the parent is that
             // value. The all-null run is the dominant instance of this one rule.
-            let first = children[0];
-            if children.iter().all(|&c| c == first) {
+            if children.iter().all(|c| c == first) {
                 first.to_vec()
             } else {
                 hasher.node(children)

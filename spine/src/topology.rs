@@ -85,9 +85,8 @@ where
     }
     while items.len() > k {
         let split = items.len() - k;
-        let merged = merge(&items[split..]);
-        items.truncate(split);
-        items.push(merged);
+        let tail = items.split_off(split);
+        items.push(merge(&tail));
     }
     Some(merge(&items))
 }
