@@ -694,6 +694,14 @@ impl Storage for GitStorage {
         read::get_node(&repo, tree, alg_id, left, height)
     }
 
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        let Some(tree) = self.observed_tip else {
+            return Ok(None);
+        };
+        let repo = self.thread_local();
+        read::get_keyed(&repo, tree, key)
+    }
+
     async fn load_algorithm_metas(&self) -> Result<AlgorithmMetas, Self::Error> {
         let Some(tree) = self.observed_tip else {
             return Ok(Vec::new());

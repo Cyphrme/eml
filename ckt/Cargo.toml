@@ -1,0 +1,26 @@
+[package]
+name          = "canonical-kt"
+version       = "0.1.0"
+description   = "Canonical Keyed Tree — a keyed mutable Merkle tree over the Merkle Spine, stored through a keyed-record seam"
+edition       = "2024"
+rust-version  = "1.85"
+license-file  = "../LICENSE"
+repository    = "https://github.com/Cyphrme/eml"
+documentation = "https://docs.rs/canonical-kt"
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "ckt"
+
+[dependencies]
+spine = { version = "0.1", path = "../spine", package = "merkle-spine" }
+
+[dev-dependencies]
+sha2     = "0.10"
+proptest = "1"
+smol     = "2"
+spine    = { version = "0.1", path = "../spine", package = "merkle-spine" }
+# Differential oracle for property 1 while both trees exist.
+cmt      = { version = "0.1", path = "../cmt", package = "canonical-mt" }

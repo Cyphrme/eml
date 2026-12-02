@@ -23,6 +23,9 @@ pub(crate) const TOP_LEVEL_NODES: &str = "nodes";
 pub(crate) const TOP_LEVEL_LEAVES: &str = "leaves";
 pub(crate) const TOP_LEVEL_META: &str = "meta";
 pub(crate) const TOP_LEVEL_EPOCHS: &str = "epochs";
+/// The fifth top-level literal: keyed records, one blob per record at a
+/// path derived from its key alone (see [`keyed_segments`]).
+pub(crate) const TOP_LEVEL_KEYED: &str = "keyed";
 
 /// `hex(x, 16)` — a `u64` rendered as 16 lowercase hex digits.
 #[must_use]
@@ -69,6 +72,20 @@ pub fn trimmed_key_segments(key: u64) -> Vec<String> {
     let mut segs = Vec::with_capacity(sig.len() + 1);
     segs.push(sig.len().to_string());
     segs.extend(sig.iter().map(|b| format!("{b:02x}")));
+    segs
+}
+
+/// The path segments, under `keyed/`, of the record keyed by `key`: one
+/// two-hex-digit directory per key byte, then a `=` blob. The terminator is
+/// what lets a key and its own extensions coexist: `a` is `61/=` and `ab` is
+/// `61/62/=`, so the blob for `a` never has to be a directory too. `=` cannot
+/// be mistaken for a hex pair, so a record and a directory never share a
+/// name. Distinct keys give distinct segment sequences, and the path depends
+/// on nothing but the key, so the tree is a function of the records held.
+#[must_use]
+pub(crate) fn keyed_segments(key: &[u8]) -> Vec<String> {
+    let mut segs: Vec<String> = key.iter().map(|b| format!("{b:02x}")).collect();
+    segs.push("=".to_string());
     segs
 }
 
@@ -303,10 +320,35 @@ mod tests {
             TOP_LEVEL_NODES,
             TOP_LEVEL_LEAVES,
             TOP_LEVEL_EPOCHS,
+            TOP_LEVEL_KEYED,
         ];
         for (i, a) in names.iter().enumerate() {
             for b in &names[i + 1..] {
                 assert_ne!(a, b, "top-level literal names must be mutually distinct");
+            }
+        }
+    }
+
+    /// A key and its own extensions all have a path, and no path is a
+    /// prefix of another: the terminal `=` blob never has to be a directory.
+    #[test]
+    fn keyed_paths_are_prefix_free() {
+        let keys: [&[u8]; 6] = [b"", b"a", b"ab", b"a/b", &[0], &[0, 0]];
+        for (i, a) in keyed_segments(keys[0]).iter().enumerate() {
+            assert_eq!(
+                (i, a.as_str()),
+                (0, "="),
+                "the empty key is the terminator alone"
+            );
+        }
+        for (i, a) in keys.iter().enumerate() {
+            for (j, b) in keys.iter().enumerate() {
+                let (pa, pb) = (keyed_segments(a), keyed_segments(b));
+                assert_eq!(i == j, pa == pb, "{a:?} {b:?}");
+                assert!(
+                    i == j || !pb.starts_with(&pa),
+                    "{a:?} is a path prefix of {b:?}"
+                );
             }
         }
     }
