@@ -258,7 +258,10 @@ pub fn combined_root(
 /// (`end == u64::MAX`); closed ends and open starts do not exceed `tree_size`.
 #[must_use]
 pub fn validate_committed_epochs(alg_epochs: &[(u64, Vec<(u64, u64)>)], tree_size: u64) -> bool {
-    if alg_epochs.windows(2).any(|w| w[0].0 >= w[1].0) {
+    if alg_epochs
+        .windows(2)
+        .any(|w| matches!(w, [a, b] if a.0 >= b.0))
+    {
         return false;
     }
     for (_, epochs) in alg_epochs {
@@ -296,7 +299,8 @@ pub fn committed_active_at(
         .binary_search_by_key(&alg_id, |&(id, _)| id)
         .ok()?;
     Some(
-        alg_epochs[idx]
+        alg_epochs
+            .get(idx)?
             .1
             .iter()
             .any(|&(start, end)| start <= index && index < end),
@@ -441,7 +445,11 @@ impl CouplingProof {
 
         // Ensure the active roots list is canonically sorted by algorithm ID (prover requirement)
         // to prevent duplicate representation vectors or sorting malleability.
-        if self.active_roots.windows(2).any(|w| w[0].0 >= w[1].0) {
+        if self
+            .active_roots
+            .windows(2)
+            .any(|w| matches!(w, [a, b] if a.0 >= b.0))
+        {
             return false;
         }
 

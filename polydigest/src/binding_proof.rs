@@ -162,7 +162,11 @@ impl BindingProof {
 
         // Member roots must be canonically sorted by algorithm ID so the
         // preimage is unambiguous (and free of duplicate-ID malleability).
-        if self.member_roots.windows(2).any(|w| w[0].0 >= w[1].0) {
+        if self
+            .member_roots
+            .windows(2)
+            .any(|w| matches!(w, [a, b] if a.0 >= b.0))
+        {
             return false;
         }
 

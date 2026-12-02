@@ -278,7 +278,13 @@ pub fn fill<D: AsRef<[u8]>>(
     for &(left, height) in &partition {
         let span = k.pow(height) as usize;
         let lo = left as usize;
-        let component = subtree_root(hasher, &leaf_data[lo..lo + span], k);
+        let leaves = leaf_data
+            .get(lo..lo + span)
+            .ok_or(FillError::LeafCountMismatch {
+                committed: tree_size,
+                supplied: leaf_data.len() as u64,
+            })?;
+        let component = subtree_root(hasher, leaves, k);
         component_roots.push(component);
     }
     let member_root = kind.bag()(hasher, &component_roots, ka);

@@ -41,21 +41,25 @@ pub fn verify_epoch_evolution(
         timeline
             .binary_search_by_key(&id, |&(tid, _)| tid)
             .ok()
-            .map(|i| timeline[i].1.clone())
+            .and_then(|i| timeline.get(i))
+            .map(|(_, epochs)| epochs.clone())
     };
     for (id, old) in old_epochs {
         let Some(new) = lookup(new_epochs, *id) else {
             return false;
         };
-        if new.len() < old.len() {
+        let Some((&(o_start, o_end), old_head)) = old.split_last() else {
+            return false;
+        };
+        let Some((new_head, new_tail)) = new.split_at_checked(old_head.len()) else {
+            return false;
+        };
+        let Some(&(n_start, n_end)) = new_tail.first() else {
+            return false;
+        };
+        if new_head != old_head {
             return false;
         }
-        let last = old.len() - 1;
-        if new[..last] != old[..last] {
-            return false;
-        }
-        let (o_start, o_end) = old[last];
-        let (n_start, n_end) = new[last];
         if n_start != o_start {
             return false;
         }
@@ -67,7 +71,7 @@ pub fn verify_epoch_evolution(
         } else if n_end != o_end {
             return false;
         }
-        if new[old.len()..].iter().any(|&(start, _)| start < old_size) {
+        if new_tail.iter().skip(1).any(|&(start, _)| start < old_size) {
             return false;
         }
     }

@@ -72,7 +72,7 @@ impl Sealed {
                 .map(|&(_, end)| end)
                 .filter(|&end| end != u64::MAX)
                 .ok_or(Error::MalformedEpochs)?;
-            if self.peaks(*id).is_some() || dormant[..i].iter().any(|(other, _)| other == id) {
+            if self.peaks(*id).is_some() || dormant.iter().take(i).any(|(other, _)| other == id) {
                 return Err(Error::MalformedEpochs);
             }
             if peaks.len() != frontier_for_size(close, self.typed_arity()).len() {

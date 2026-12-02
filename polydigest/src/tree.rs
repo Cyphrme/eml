@@ -641,7 +641,10 @@ impl<S: Storage> NaryMerkleLog<S> {
         let mut frontier = Vec::with_capacity(coords.len());
 
         let temp_view = {
-            let view = &self.algs[&alg_id];
+            let view = self
+                .algs
+                .get(&alg_id)
+                .ok_or(LogError::UnknownAlgorithm(alg_id))?;
             AlgView {
                 hasher: view.hasher.clone_box(),
                 epochs: new_epochs.clone(),
@@ -1260,7 +1263,7 @@ impl<S: Storage> NaryMerkleLog<S> {
             Vec::with_capacity(payload.active_algs.len());
         for &id in &payload.active_algs {
             let view = self.algs.get(&id).ok_or(LogError::UnknownAlgorithm(id))?;
-            let frontier = &frontiers[&id];
+            let frontier = frontiers.get(&id).ok_or(LogError::UnknownAlgorithm(id))?;
             let raw_root = fold_frontier(frontier.clone(), self.arity, |chunk| {
                 let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
                 nary_mr(view.hasher.as_ref(), &refs)
@@ -1284,7 +1287,10 @@ impl<S: Storage> NaryMerkleLog<S> {
                 k as u64,
             );
 
-            if !constant_time_eq(&computed_cr, &payload.combined_roots[i].1) {
+            let Some((_, claimed_cr)) = payload.combined_roots.get(i) else {
+                return Ok(false);
+            };
+            if !constant_time_eq(&computed_cr, claimed_cr) {
                 return Ok(false);
             }
         }
@@ -1696,8 +1702,13 @@ impl<S: Storage> NaryMerkleLog<S> {
                     let child_refs: Vec<&[u8]> = children.iter().map(|c| c.as_slice()).collect();
                     let parent = nary_mr(view.hasher.as_ref(), &child_refs);
 
-                    let parent_left_index = coords[0].0;
-                    let parent_height = coords[0].1 + 1;
+                    let Some(&(parent_left_index, child_height)) = coords.first() else {
+                        return Err(LogError::CorruptedMetadata {
+                            alg_id,
+                            reason: "reduction produced no children".to_string(),
+                        });
+                    };
+                    let parent_height = child_height + 1;
 
                     let stored_parent = self
                         .peak_at(alg_id, parent_left_index, parent_height)
@@ -1714,7 +1725,9 @@ impl<S: Storage> NaryMerkleLog<S> {
 
         // Verify final recomputed roots match the current logger roots
         for (&alg_id, view) in &self.algs {
-            let (frontier, ..) = &alg_frontiers[&alg_id];
+            let (frontier, ..) = alg_frontiers
+                .get(&alg_id)
+                .ok_or(LogError::UnknownAlgorithm(alg_id))?;
             let folded = fold_frontier(frontier.clone(), self.arity, |chunk| {
                 let refs: Vec<&[u8]> = chunk.iter().map(|v| v.as_slice()).collect();
                 nary_mr(view.hasher.as_ref(), &refs)
