@@ -8,10 +8,9 @@
 //! a consumer asks a single question — `verify(hasher, root)` — against an
 //! authenticated root.
 //!
-//! It runs over a **live** tree (both the append-only EML and the mutable EMT
-//! expose it), and is **not** consistency-coupled: a tree that proves no
-//! consistency still answers "legitimate leaf?". It is the base case the
-//! snapshot proof composes.
+//! It runs over a **live** tree (the append-only EML exposes it), and is **not**
+//! consistency-coupled: a tree that proves no consistency still answers "legitimate leaf?". It is
+//! the base case the snapshot proof composes.
 //!
 //! # Trust contract (security-critical)
 //!
@@ -37,7 +36,7 @@ use crate::topology::SkeletonStep;
 /// the structural core is topology-agnostic, `verify` takes the concrete
 /// `skeleton` for the leaf's position — the holding consumer computes it from the
 /// trusted `(index, tree_size, arity)` under its own topology (an append-only
-/// log's mountain skeleton, a mutable tree's rebalanced skeleton).
+/// log's mountain skeleton).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeafProof {
     /// The proven leaf's digest at `index`.
@@ -57,8 +56,8 @@ impl LeafProof {
     /// Assemble a leaf proof from a leaf hash and its trusted positional
     /// parameters plus an inclusion path.
     ///
-    /// This is the kernel-level producer the engineering libraries (EML, EMT)
-    /// wrap around their own path generation; they own the live-tree walk, the
+    /// This is the kernel-level producer the engineering library (EML)
+    /// wraps around its own path generation; it owns the live-tree walk, the
     /// kernel owns the self-contained witness shape.
     #[must_use]
     pub fn new(
@@ -222,7 +221,7 @@ mod tests {
     /// Topology/size binding is now a property of the supplied skeleton, not of
     /// `LeafProof::verify` (the structural core no longer derives topology from
     /// `tree_size`); the mismatched-size rejection is exercised where the
-    /// skeleton is computed — the `cml`/`cmt` topology tests.
+    /// skeleton is computed — the `cml` topology tests.
     #[test]
     fn wrong_root_is_rejected() {
         let hasher = Sha256Hasher;

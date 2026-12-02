@@ -11,7 +11,7 @@
 //! The combined root is the structural metaroot of a multi-algorithm tree: the
 //! canonicalization fold ([`spine::nary_mr`] — collapse + promotion) applied one
 //! level up, over the per-algorithm **member roots** as children. It is the live
-//! primary root of both the append-only log and the mutable tree, and the head
+//! primary root of the append-only log, and the head
 //! the per-algorithm member roots authenticate against.
 //!
 //! Two facts make this a fold, not a bespoke hash:
@@ -525,9 +525,9 @@ impl CouplingProof {
 /// Helper wrapper demonstrating inclusion verification with decoupled coupling proofs.
 ///
 /// `skeleton` is the structure's concrete inclusion topology for `index` —
-/// supplied by the instantiation, not derived here, since the combinator lifts
-/// both the append-only log (a mountain skeleton) and the mutable tree (a
-/// rebalanced skeleton). The spine verifier pins `path` against it.
+/// supplied by the instantiation, not derived here, since the combinator is
+/// topology-agnostic (the append-only log's is a mountain skeleton). The spine verifier pins `path`
+/// against it.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn verify_inclusion_with_coupling(

@@ -22,5 +22,3 @@ sha2     = "0.10"
 proptest = "1"
 smol     = "2"
 spine    = { version = "0.1", path = "../spine", package = "merkle-spine" }
-# Differential oracle for property 1 while both trees exist.
-cmt      = { version = "0.1", path = "../cmt", package = "canonical-mt" }

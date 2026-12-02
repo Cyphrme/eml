@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the positional mutable tree and everything built only on
+  it. The `canonical-mt` and `emt` crates, `polydigest::EpochTree`,
+  `CmtConfig`/`CmtError`/`CmtResult`, `rebalanced_bag` and
+  `rebalanced_skeleton` are gone, and with them the seal of a mutable tree
+  into a log. The keyed tree `canonical-kt` replaces the mutable tree; a
+  keyed tree cannot be frozen into a log's frontier, because its shape is
+  not positional.
+- **Breaking:** `polydigest::FillKind` and `FilledTree::kind`. `fill` had
+  one remaining materialization, the log's, so the selector argument is
+  gone from `fill`. Roots and proofs are unchanged.
+
 ### Fixed
 
 - `polydigest`: a log resumed from a seal now carries every algorithm that

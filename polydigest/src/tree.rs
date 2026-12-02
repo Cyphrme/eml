@@ -121,7 +121,7 @@ impl<S: Storage> NaryMerkleLog<S> {
     /// (sparse or dense, nulls and all) becomes the resumed log's **genesis
     /// frontier**: an EML is "a committed frontier you append real leaves onto"
     /// (the MMR view), never "a pure append-from-empty sequence", so nulls in
-    /// the genesis frontier (e.g. from a sparse EMT origin) are admitted and
+    /// the genesis frontier (e.g. from a sparse origin) are admitted and
     /// forward appends add real leaves. The resumed log **cannot read the
     /// committed past** — only the peaks are carried, not the interior history —
     /// which is exactly the seal's one-way guarantee; the path to a readable

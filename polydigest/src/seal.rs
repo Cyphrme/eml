@@ -1,11 +1,9 @@
 //! Freezing the combinator's append-only log into the one commitment currency
 //! [`crate::Sealed`].
 //!
-//! There is exactly one commitment currency. A mutable `Emt` and this
-//! append-only log both seal into [`crate::Sealed`]; the combinator computes the
-//! resumable frontier, so every `Sealed` uniformly carries a frontier whatever
-//! sealed it. An append-only log already holds its frontier natively, so its
-//! seal freezes the active algorithms' frontier peaks at the sealed size and
+//! There is exactly one commitment currency, [`crate::Sealed`]; every `Sealed`
+//! uniformly carries a frontier. An append-only log already holds its frontier
+//! natively, so its seal freezes the active algorithms' frontier peaks at the sealed size and
 //! each closed algorithm's peaks at its close size, and pairs them with the
 //! committed timeline (the epoch facet, D13).
 //!

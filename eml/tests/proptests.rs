@@ -171,7 +171,7 @@ fn nary_mth(hasher: &dyn Hasher, leaves: &[Vec<u8>], k: usize) -> Vec<u8> {
     }
 
     // Bag the frontier peaks with the MMR backward-bag — the log's commitment
-    // under the migration (replacing the old rebalanced rightmost-`k` grouping).
+    // under the migration.
     eml::bag_peaks(
         hasher,
         &frontier,

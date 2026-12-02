@@ -2,8 +2,8 @@
 """Find assert!/assert_eq!/assert_ne!/debug_assert*! outside test code,
 and allows of the panic lints that carry no reason or are crate-wide.
 
-No clippy lint covers these. Scans every crate's src/ (cmt/ and examples/
-are excluded; see check_no_panic.sh), skips items attributed #[cfg(test)]
+No clippy lint covers these. Scans every crate's src/ (examples/ is
+excluded; see check_no_panic.sh), skips items attributed #[cfg(test)]
 or #[test], comments and string literals, and honours the
 `// no-panic-ok: <reason>` marker on the same or preceding line.
 Exit 0 clean, 1 on any hit; prints `path:line: text` and per-crate counts.
@@ -14,7 +14,7 @@ import subprocess
 import sys
 from collections import Counter
 
-SKIP_CRATES = {"cmt", "examples", "fuzz"}
+SKIP_CRATES = {"examples", "fuzz"}
 ASSERT = re.compile(r"\b(?:debug_)?assert(?:_eq|_ne)?!")
 MARKER = re.compile(r"//\s*no-panic-ok:\s*\S")
 PANIC_LINTS = r"clippy::(?:unwrap_used|expect_used|panic|unreachable|todo|unimplemented|indexing_slicing)\b"

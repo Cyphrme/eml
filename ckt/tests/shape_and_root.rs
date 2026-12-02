@@ -5,7 +5,6 @@
 
 mod common;
 
-use cmt::{Cmt, Config as CmtConfig};
 use common::*;
 use proptest::prelude::*;
 use spine::nary_mr;
@@ -199,24 +198,6 @@ fn a_path_changes_only_where_a_prefix_crosses_the_capacity() {
                 "back to 256: the path shortens at that prefix only"
             ),
         }
-    }
-}
-
-/// Property 1's differential, while both trees exist: the positional tree at
-/// arity 256 and the keyed tree agree on every size from 1 to 256. Removed
-/// with `cmt`.
-#[test]
-fn keyed_root_equals_the_positional_tree_at_arity_256() {
-    for n in 1..=256usize {
-        let map = map_of(uniform_keys(n, 99));
-        let (_, tree) = built(&[1], 0, &map);
-        let mut cmt = Cmt::new(CmtConfig { arity: 256 }).unwrap();
-        cmt.register_algorithm(1, hasher(1, &Counts::default()))
-            .unwrap();
-        for (i, v) in map.values().enumerate() {
-            cmt.set(i as u64, v.clone(), vec![]).unwrap();
-        }
-        assert_eq!(tree.root(1), cmt.root(1), "size {n}");
     }
 }
 
