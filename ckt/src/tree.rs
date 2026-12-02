@@ -1084,7 +1084,9 @@ impl Tree {
         };
         while let Some(f) = frames.pop() {
             let byte = f.byte;
-            out = self.rebuild_node(store, b, f, Delta::Kid(byte, out)).await?;
+            out = self
+                .rebuild_node(store, b, f, Delta::Kid(byte, out))
+                .await?;
         }
         b.root.count = out.as_ref().map_or(0, |r| r.count);
         b.root.prefix = out.as_ref().map_or_else(Vec::new, |r| r.prefix.clone());
