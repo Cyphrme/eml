@@ -154,12 +154,15 @@ C(n)                          tree
         trimmed(left)         blob    §2.2, §3.3
   leaves/                     tree    every leaf, by key
     trimmed(index)            blob    §2.2, §3.4
+  keyed/                      tree    every keyed record, by key
+    hex(b, 2)/ ...            tree    one directory per key byte
+      =                       blob    §2.2, §3.5
 ```
 
 **[SG1]** `C(n)`'s top-level entries MUST be an exhaustive subset of exactly
-`{meta, epochs, nodes, leaves}` — `meta` present always;
-`epochs`/`nodes`/`leaves` present once anything has ever been written under
-them. No other top-level entry MUST ever exist — in particular, no `roots`
+`{meta, epochs, nodes, leaves, keyed}` — `meta` present always;
+`epochs`/`nodes`/`leaves`/`keyed` present once anything has ever been
+written under them. No other top-level entry MUST ever exist — in particular, no `roots`
 entry ever exists, at any `n`: a per-algorithm root is an index over data
 this layer already stores under `nodes/`, and an index over this layer's
 own data belongs at the application layer, not here (head's ruling,
@@ -236,8 +239,8 @@ EntryKind::{Blob,Tree}` already normalize to exactly these two canonical
 mode strings (`gix-object/src/tree/mod.rs`, confirmed by compiling a check
 against the pinned tag).*
 
-**[SG6]** The four top-level literals (`meta`, `epochs`, `nodes`,
-`leaves`) are mutually distinct and never sit as siblings of a hex- or
+**[SG6]** The five top-level literals (`meta`, `epochs`, `nodes`,
+`leaves`, `keyed`) are mutually distinct and never sit as siblings of a hex- or
 `trimmed`-encoded entry at the same tree level (`epochs`/`nodes`/
 `leaves` hold only key-fanned-out or `hex(alg_id,16)`-named subtrees;
 `meta`/`epochs` never coexist with a `trimmed`-keyed sibling) —
@@ -247,7 +250,7 @@ they sat beside `hex(alg_id,16)`-named siblings, no such ambiguity is
 possible here by construction. Every sibling group within one
 `nodes/`/`leaves` bucket is a `trimmed`-derived length-digit or hex-pair
 segment (SG2's injectivity), never mixed with a literal name. *Checked by:
-structural — the four top-level literals checked pairwise-distinct
+structural — the five top-level literals checked pairwise-distinct
 (`src/layout.rs`'s own unit test), plus SG2's injectivity property.*
 
 **[SG7]** Every tree object this layer writes is assembled through
@@ -258,6 +261,11 @@ never hand-assembles or hand-sorts a `Tree`'s `entries` itself.
 *Checked by: structural — the same acceptance walk SG5 uses also confirms
 every sibling group in a real written tree is canonically sorted
 (`tests/acceptance_layout.rs::sg6_sg7_sibling_entries_are_canonically_sorted`).*
+
+A keyed record's path (§3.5) is a directory per key byte and a `=` blob, so
+it is as deep as the key is long; keys are short in practice (a few bytes to
+a few tens), and `keyed/` is the one place where a path's depth is the
+caller's choice rather than fixed at eight levels.
 
 ### 2.4 Position lookup
 
@@ -427,6 +435,25 @@ never raw payload bytes, so it never creates a `leaves/` entry.
 compress, or frame the payload in any way. *Checked by: golden vector;
 property test round-trip.*
 
+### 3.5 A keyed record's blob (`keyed/hex(b₁,2)/…/hex(bₙ,2)/=`)
+
+The record's value bytes, verbatim, with no framing. The path is one
+two-lowercase-hex-digit directory per byte `b₁…bₙ` of the key, then the blob
+`=`. The terminator is what lets a key and its own extensions coexist: key
+`a` is `keyed/61/=` and key `ab` is `keyed/61/62/=`, so the blob for `a`
+never has to be a directory as well. `=` is not a hex pair, so a record and
+a directory never share a name. The empty key is `keyed/=`; an empty value
+is an empty blob, which is a record and not an absence.
+
+**[SG35]** A keyed record's blob MUST be byte-identical to the value of the
+`WriteOp::PutKeyed` that wrote it; its path MUST be a pure function of its
+key alone, distinct keys MUST have distinct paths, and no key's path MUST be
+a proper prefix of another's. A `WriteOp::DeleteKeyed` MUST remove the blob
+and leave no residue, so `C(n)` is a function of the records held and not of
+the writes that reached them (SG9). *Checked by: `src/layout.rs`'s
+prefix-freedom unit test, and `tests/keyed_conformance.rs` (the stored tree
+is the same under reordered, overwritten and write-then-delete histories).*
+
 ## 4. Storage-trait mapping and additions
 
 `polydigest::Storage` is unchanged by this backend (`polydigest/src/storage.rs`);
@@ -436,8 +463,8 @@ are meaningful only for a backend with a git-shaped history.
 
 ### 4.1 Read methods
 
-`len`, `get_leaf`, `get_node`, `load_algorithm_metas`, and `append_count`
-all read from the **staged tree** — the tree the
+`len`, `get_leaf`, `get_node`, `get_keyed`, `load_algorithm_metas`, and
+`append_count` all read from the **staged tree** — the tree the
 staging ref (§4.2) currently points at — via the position-lookup algorithm
 of §2.4 and the decodings of §3. `len` reports `0` for a subtree-kind log
 regardless of its nonzero `append_count` (§3.1's kind derivation); `is_empty`
@@ -468,8 +495,10 @@ instance's genesis write) to the new `C(n')`, in one `gix` reference-edit
 transaction (§4.2's CAS, SG19/SG19a); (d) reject, without writing anything,
 an `AppendLeaf`/`AppendSubtree` op whose `at` is not the current count, an
 `AddAlgorithm`/`SeedFrontier` op naming an already-registered algorithm, or
-a `RemoveAlgorithm`/`ResumeAlgorithm` op naming one that is not registered
-— returning the distinguished `InvalidOperation` error, never panicking
+a `RemoveAlgorithm`/`ResumeAlgorithm` op naming one that is not registered,
+or an `ExpectKeyed` op whose record, read from the tree as it stood before
+the call, is not the value it names —
+returning the distinguished `InvalidOperation` error, never panicking
 (§4.5). *Checked by: property test; a compiled check against the pinned tag
 confirms `gix::Repository::edit_references` rolls back every edit in a
 transaction atomically on any single precondition failure.*

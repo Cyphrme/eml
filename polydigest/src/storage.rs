@@ -29,12 +29,21 @@
 //! "one op, one atomic write" without smuggling optionality back into the
 //! other five.
 //!
+//! Keyed records are a second, independent address space on the same trait:
+//! an opaque byte key to an opaque byte value, read by [`Storage::get_keyed`]
+//! and written by [`WriteOp::PutKeyed`] and [`WriteOp::DeleteKeyed`] in the
+//! same atomic [`Storage::apply`] as every log operation, so a consumer's
+//! keyed writes and its log append land together or not at all.
+//! [`WriteOp::ExpectKeyed`] is the guard that holds such a write to the state
+//! it was computed from. Keyed records are not log state: they move neither
+//! the leaf count nor the append count, and no log operation creates one.
+//!
 //! Field-name collisions are handled by small named structs ([`NodeWrite`],
 //! [`AlgorithmSeed`]) instead of positional tuples: `(u64, u64, u32, &[u8])`
 //! lets a caller transpose an algorithm id and a left coordinate (both
 //! `u64`) with no compiler complaint; a struct with named fields does not.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Epoch metadata for a registered algorithm: a sequence of half-open `[start, end)` intervals.
 pub type Epochs = Vec<(u64, u64)>;
@@ -132,6 +141,31 @@ pub enum WriteOp<'a> {
         /// Each algorithm's inherited frontier state.
         algorithms: &'a [AlgorithmSeed<'a>],
     },
+    /// Write the keyed record under `key`, replacing any record there. An
+    /// empty key and an empty value are both legal.
+    PutKeyed {
+        /// The record's key.
+        key: &'a [u8],
+        /// The record's value.
+        value: &'a [u8],
+    },
+    /// Remove the keyed record under `key`. Removing a key that holds no
+    /// record is not an error and changes nothing.
+    DeleteKeyed {
+        /// The record's key.
+        key: &'a [u8],
+    },
+    /// Fail the whole [`Storage::apply`] unless the keyed record under `key`
+    /// equals `value` (`None`: the record is absent). It is a precondition
+    /// on the store as it stood *before* the call: it does not see a
+    /// [`WriteOp::PutKeyed`] or [`WriteOp::DeleteKeyed`] of the same call,
+    /// whichever side of it that write is listed on.
+    ExpectKeyed {
+        /// The record's key.
+        key: &'a [u8],
+        /// The value the record must hold, or `None` if it must be absent.
+        value: Option<&'a [u8]>,
+    },
 }
 
 /// Backend for persisting and retrieving raw leaf payloads and sealed
@@ -184,6 +218,13 @@ pub trait Storage: Send + Sync {
     /// instead; nothing else touches it.
     fn append_count(&self) -> impl std::future::Future<Output = Result<u64, Self::Error>> + Send;
 
+    /// Retrieve the keyed record under `key`, or `None` if there is none.
+    /// Keyed records are independent of the log: see the module docs.
+    fn get_keyed(
+        &self,
+        key: &[u8],
+    ) -> impl std::future::Future<Output = Result<Option<Vec<u8>>, Self::Error>> + Send;
+
     /// Atomically commit one or more [`WriteOp`]s in a single durable
     /// transaction -- the *only* way to mutate a [`Storage`] backend.
     ///
@@ -193,8 +234,10 @@ pub trait Storage: Send + Sync {
     ///
     /// The implementation MUST return an error and MUST NOT panic when a
     /// variant's precondition is violated -- an unregistered algorithm
-    /// removed, a duplicate registration, or an append whose position is
-    /// not the current count.
+    /// removed, a duplicate registration, an append whose position is
+    /// not the current count, or an [`WriteOp::ExpectKeyed`] that does not
+    /// hold. Operations take effect in the order listed, so a later write to
+    /// a keyed record wins over an earlier one.
     fn apply(
         &mut self,
         ops: &[WriteOp<'_>],
@@ -243,6 +286,8 @@ pub struct MemoryStorage {
     pub algorithm_metas: HashMap<u64, Vec<(u64, u64)>>,
     /// The total append count. Never `Option`: `0` for a fresh store.
     pub count: u64,
+    /// Keyed records, by key.
+    pub keyed: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
 impl MemoryStorage {
@@ -254,6 +299,7 @@ impl MemoryStorage {
             nodes: HashMap::new(),
             algorithm_metas: HashMap::new(),
             count: 0,
+            keyed: BTreeMap::new(),
         }
     }
 }
@@ -270,8 +316,9 @@ pub enum MemoryStorageError {
     },
     /// An [`WriteOp`] handed to [`Storage::apply`] violated its own
     /// precondition: an append at a position other than the current count,
-    /// a duplicate algorithm registration, or a removal/resume naming an
-    /// algorithm this store has never registered.
+    /// a duplicate algorithm registration, a removal/resume naming an
+    /// algorithm this store has never registered, or an
+    /// [`WriteOp::ExpectKeyed`] the store does not satisfy.
     InvalidOperation(String),
 }
 
@@ -313,6 +360,10 @@ impl Storage for MemoryStorage {
         height: u32,
     ) -> Result<Option<Vec<u8>>, Self::Error> {
         Ok(self.nodes.get(&(alg_id, left, height)).cloned())
+    }
+
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        Ok(self.keyed.get(key).cloned())
     }
 
     async fn load_algorithm_metas(&self) -> Result<AlgorithmMetas, Self::Error> {
@@ -398,6 +449,14 @@ impl Storage for MemoryStorage {
                     }
                     projected_count = *size;
                 },
+                WriteOp::ExpectKeyed { key, value } => {
+                    if self.keyed.get(*key).map(Vec::as_slice) != *value {
+                        return Err(MemoryStorageError::InvalidOperation(format!(
+                            "keyed record {key:02x?} does not hold the expected value"
+                        )));
+                    }
+                },
+                WriteOp::PutKeyed { .. } | WriteOp::DeleteKeyed { .. } => {},
             }
         }
 
@@ -446,6 +505,13 @@ impl Storage for MemoryStorage {
                         }
                     }
                 },
+                WriteOp::PutKeyed { key, value } => {
+                    self.keyed.insert(key.to_vec(), value.to_vec());
+                },
+                WriteOp::DeleteKeyed { key } => {
+                    self.keyed.remove(*key);
+                },
+                WriteOp::ExpectKeyed { .. } => {},
             }
         }
         Ok(())

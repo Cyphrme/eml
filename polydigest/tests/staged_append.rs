@@ -68,6 +68,9 @@ enum OpKind {
     RemoveAlgorithm,
     ResumeAlgorithm,
     SeedFrontier,
+    PutKeyed,
+    DeleteKeyed,
+    ExpectKeyed,
 }
 
 /// A `MemoryStorage` that records every `apply` call (the op kinds, in
@@ -99,6 +102,10 @@ impl Storage for Recording {
         self.inner.get_node(alg_id, left, height).await
     }
 
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        self.inner.get_keyed(key).await
+    }
+
     async fn load_algorithm_metas(&self) -> Result<AlgorithmMetas, Self::Error> {
         self.inner.load_algorithm_metas().await
     }
@@ -117,6 +124,9 @@ impl Storage for Recording {
                     WriteOp::RemoveAlgorithm { .. } => OpKind::RemoveAlgorithm,
                     WriteOp::ResumeAlgorithm { .. } => OpKind::ResumeAlgorithm,
                     WriteOp::SeedFrontier { .. } => OpKind::SeedFrontier,
+                    WriteOp::PutKeyed { .. } => OpKind::PutKeyed,
+                    WriteOp::DeleteKeyed { .. } => OpKind::DeleteKeyed,
+                    WriteOp::ExpectKeyed { .. } => OpKind::ExpectKeyed,
                 })
                 .collect(),
         );

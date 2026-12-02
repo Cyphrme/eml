@@ -32,3 +32,5 @@ cmt = { version = "0.1", path = "../cmt", package = "canonical-mt" }
 # mirroring storage-git's own syn-based tripwires (tests/acceptance_encodings.rs).
 syn       = { version = "2", features = ["full", "visit"] }
 quote     = "1"
+# Property tests of the keyed-record conformance suite (tests/keyed_conformance).
+proptest  = "1"

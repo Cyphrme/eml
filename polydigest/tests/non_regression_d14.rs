@@ -175,6 +175,10 @@ impl Storage for CountingStorage {
         self.inner.get_node(alg_id, left, height).await
     }
 
+    async fn get_keyed(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        self.inner.get_keyed(key).await
+    }
+
     async fn load_algorithm_metas(&self) -> Result<polydigest::AlgorithmMetas, Self::Error> {
         self.inner.load_algorithm_metas().await
     }
@@ -202,6 +206,9 @@ impl Storage for CountingStorage {
                 polydigest::WriteOp::SeedFrontier { algorithms, .. } => {
                     algs.extend(algorithms.iter().map(|s| s.alg_id));
                 },
+                polydigest::WriteOp::PutKeyed { .. }
+                | polydigest::WriteOp::DeleteKeyed { .. }
+                | polydigest::WriteOp::ExpectKeyed { .. } => {},
             }
         }
         self.max_algs_in_a_batch
