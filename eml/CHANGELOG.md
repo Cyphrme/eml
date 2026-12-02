@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [canonical-kt 0.2.0, polydigest 0.3.1] - 2026-12-02
+
+`eml` itself is unchanged and stays at 0.13.0.
+
+### Changed
+
+- `canonical-kt`: **Breaking:** `Tree::add_family` and
+  `Tree::remove_family` take one `&mut S` where `S: KeyedReader +
+  BatchSink`, in place of separate reader and sink arguments. Callers
+  that passed the same store twice pass it once.
+
+### Added
+
+- `canonical-kt`: `Tree::opening`, a proof-shaped opening of one key, and
+  `Error::KeyAbsent`, returned when the key is not in the tree.
+- `polydigest::Namespaced`: adapts any `Storage` to the keyed tree's
+  store seam under a namespace prefix, so a `canonical-kt` tree can sit on
+  `MemoryStorage`, `polydigest-storage-fjall` or `storage-git` unchanged.
+  `polydigest` now depends on `canonical-kt`.
+
 ## [0.13.0] - 2026-12-02
 
 ### Changed
