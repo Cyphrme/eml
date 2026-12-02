@@ -332,12 +332,12 @@ impl Storage for FjallStorage {
         match value {
             None => Ok(0),
             Some(bytes) => {
-                if bytes.len() != 8 {
-                    return Err(FjallStorageError::MetadataCorruption(
+                let count = <[u8; 8]>::try_from(&*bytes).map_err(|_| {
+                    FjallStorageError::MetadataCorruption(
                         "log_meta value must be 8 bytes".to_string(),
-                    ));
-                }
-                Ok(u64::from_be_bytes(bytes[0..8].try_into().unwrap()))
+                    )
+                })?;
+                Ok(u64::from_be_bytes(count))
             },
         }
     }
