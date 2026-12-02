@@ -2,8 +2,9 @@
 //!
 //! Every change recomputes the node for the touched group from the
 //! definition: a group of at most [`BUCKET_CAPACITY`] entries is a bucket,
-//! a larger one an interior node. Split and merge are not separate cases;
-//! they are what the rule gives on either side of the capacity.
+//! a larger one an interior node. Split, branch, merge, `bucket_change` and
+//! the compression in `rebuild` are separate functions, each the definition
+//! applied to one side of the capacity; the bucket rule selects among them.
 
 use std::sync::Arc;
 
