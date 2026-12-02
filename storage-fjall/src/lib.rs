@@ -302,20 +302,12 @@ impl Storage for FjallStorage {
 
             let mut epochs = Vec::with_capacity(val_bytes.len() / 16);
             for chunk in val_bytes.chunks_exact(16) {
-                let start_bytes =
-                    chunk[0..8]
-                        .try_into()
-                        .map_err(|e: std::array::TryFromSliceError| {
-                            FjallStorageError::MetadataCorruption(e.to_string())
-                        })?;
-                let end_bytes =
-                    chunk[8..16]
-                        .try_into()
-                        .map_err(|e: std::array::TryFromSliceError| {
-                            FjallStorageError::MetadataCorruption(e.to_string())
-                        })?;
-                let start = u64::from_be_bytes(start_bytes);
-                let end = u64::from_be_bytes(end_bytes);
+                let corrupt = |e: std::array::TryFromSliceError| {
+                    FjallStorageError::MetadataCorruption(e.to_string())
+                };
+                let (start_bytes, end_bytes) = chunk.split_at(8);
+                let start = u64::from_be_bytes(start_bytes.try_into().map_err(corrupt)?);
+                let end = u64::from_be_bytes(end_bytes.try_into().map_err(corrupt)?);
                 epochs.push((start, end));
             }
             metas.push((alg_id, epochs));
