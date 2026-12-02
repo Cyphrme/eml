@@ -165,8 +165,12 @@ impl Tree {
         mut hashers: Vec<(u64, Box<dyn Hasher>)>,
     ) -> Out<Self, R> {
         hashers.sort_by_key(|(alg, _)| *alg);
-        if let Some(w) = hashers.windows(2).find(|w| w.iter().all(|x| x.0 == w[0].0)) {
-            return Err(Error::DuplicateFamily { alg: w[0].0 });
+        let duplicate = hashers.windows(2).find_map(|w| match w {
+            [a, b] if a.0 == b.0 => Some(a.0),
+            _ => None,
+        });
+        if let Some(alg) = duplicate {
+            return Err(Error::DuplicateFamily { alg });
         }
         let raw = store.get_keyed(ROOT_KEY).await.map_err(Error::Store)?;
         let (root, fams) = match &raw {
