@@ -164,7 +164,7 @@ pub fn reconstruct_consistency_roots(
     }
 
     // The boundary peak must actually fall inside the mountain it claims.
-    let (new_left, new_height) = new_coords[split_index];
+    let &(new_left, new_height) = new_coords.get(split_index)?;
     let cap = k_raw.checked_pow(new_height)?;
     let limit = new_left.checked_add(cap)?;
     if boundary_left < new_left || boundary_left >= limit {
@@ -185,15 +185,12 @@ pub fn reconstruct_consistency_roots(
     let full_skeleton = mountain_skeleton(k_raw, new_size, boundary_left)?;
     let bh = boundary_height as usize;
     let nh = new_height as usize;
-    if full_skeleton.len() < nh {
-        return None;
-    }
-    let climb = &full_skeleton[bh..nh];
+    let climb = full_skeleton.get(bh..nh)?;
     if peak_path.len() != climb.len() {
         return None;
     }
     let recovered = reconstruct_inclusion_root(hasher, boundary_hash, climb, peak_path)?;
-    if !constant_time_eq(&recovered, &new_peaks[split_index]) {
+    if !constant_time_eq(&recovered, new_peaks.get(split_index)?) {
         return None;
     }
 
@@ -208,10 +205,10 @@ pub fn reconstruct_consistency_roots(
     // node lie wholly within the old tree (the right-siblings are appended cells).
     // Climbing runs boundary → peak (lowest height first), so iterate `peak_path`
     // in reverse to take the highest mountains first and preserve frontier order.
-    let mut old_peaks: Vec<Vec<u8>> = new_peaks[..split_index].to_vec();
+    let mut old_peaks: Vec<Vec<u8>> = new_peaks.get(..split_index)?.to_vec();
     for step in peak_path.iter().rev() {
         let left = step.position.min(step.siblings.len());
-        for sib in &step.siblings[..left] {
+        for sib in step.siblings.get(..left)? {
             old_peaks.push(sib.clone());
         }
     }

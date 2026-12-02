@@ -99,6 +99,11 @@ pub fn bag_peaks(hasher: &dyn Hasher, peaks: &[Vec<u8>], k: Arity) -> Vec<u8> {
 }
 
 /// Evaluate a bag shape to its digest, reading peak digests from `peaks`.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "every BagNode::Peak index comes from bag_shape(peaks.len(), ..) in the same call, \
+              so it is in range"
+)]
 fn eval_bag(hasher: &dyn Hasher, node: &BagNode, peaks: &[Vec<u8>]) -> Vec<u8> {
     match node {
         BagNode::Peak(f_idx) => peaks[*f_idx].clone(),
@@ -147,7 +152,11 @@ fn descend_bag_path(
     match node {
         BagNode::Peak(idx) => *idx == f_idx,
         BagNode::Bag(children) => {
-            let Some(position) = children.iter().position(|c| covers_peak(c, f_idx)) else {
+            let Some((position, child)) = children
+                .iter()
+                .enumerate()
+                .find(|(_, c)| covers_peak(c, f_idx))
+            else {
                 return false;
             };
             let siblings: Vec<Vec<u8>> = children
@@ -157,7 +166,7 @@ fn descend_bag_path(
                 .map(|(_, c)| eval_bag(hasher, c, peaks))
                 .collect();
             out.push(ProofStep { siblings, position });
-            descend_bag_path(&children[position], f_idx, peaks, hasher, out)
+            descend_bag_path(child, f_idx, peaks, hasher, out)
         },
     }
 }
@@ -237,15 +246,18 @@ fn descend_bag(node: &BagNode, target: usize, out: &mut Vec<SkeletonStep>) -> bo
     match node {
         BagNode::Peak(f_idx) => *f_idx == target,
         BagNode::Bag(children) => {
-            let position = children.iter().position(|c| covers_peak(c, target));
-            let Some(position) = position else {
+            let Some((position, child)) = children
+                .iter()
+                .enumerate()
+                .find(|(_, c)| covers_peak(c, target))
+            else {
                 return false;
             };
             out.push(SkeletonStep {
                 position,
                 sibling_count: children.len() - 1,
             });
-            descend_bag(&children[position], target, out)
+            descend_bag(child, target, out)
         },
     }
 }

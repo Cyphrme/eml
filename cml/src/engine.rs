@@ -282,8 +282,13 @@ pub fn carry<E>(
         let child_refs: Vec<&[u8]> = children.iter().map(|c| c.as_slice()).collect();
         let parent = nary_mr(view.hasher.as_ref(), &child_refs);
 
-        let parent_left_index = coords[0].0;
-        let parent_height = coords[0].1 + 1;
+        let Some(&(parent_left_index, child_height)) = coords.first() else {
+            return Err(Error::Corrupted {
+                alg_id,
+                reason: "reduction produced no children".to_string(),
+            });
+        };
+        let parent_height = child_height + 1;
 
         if parent != view.hasher.null() {
             out_nodes.push((alg_id, parent_left_index, parent_height, parent.clone()));
@@ -542,14 +547,12 @@ pub async fn consistency_proof<R: NodeReader>(
     // climb steps at heights `[boundary_height, new_height)`.
     let matches_skeleton = mountain_skeleton(k, new_size, boundary_left).is_some_and(|skeleton| {
         let (bh, nh) = (boundary_height as usize, height as usize);
-        skeleton.len() >= nh
-            && skeleton[bh..nh].len() == peak_path.len()
-            && peak_path
-                .iter()
-                .zip(&skeleton[bh..nh])
-                .all(|(step, shape)| {
+        skeleton.get(bh..nh).is_some_and(|climb| {
+            climb.len() == peak_path.len()
+                && peak_path.iter().zip(climb).all(|(step, shape)| {
                     step.position == shape.position && step.siblings.len() == shape.sibling_count
                 })
+        })
     });
     if !matches_skeleton {
         return Err(Error::Corrupted {
