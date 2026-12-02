@@ -71,6 +71,10 @@ pub enum LogError<E> {
     /// algorithm change happened since [`crate::NaryMerkleLog::stage`]), or
     /// from a different log. Nothing was written and the log is unchanged.
     StaleStaged,
+    /// [`crate::NaryMerkleLog::commit_with`] was given two batches under one
+    /// namespace. Both were computed from the same root record, so the second
+    /// would overwrite the first. Nothing was written.
+    DuplicateNamespace(Vec<u8>),
 }
 
 impl<E: fmt::Display> fmt::Display for LogError<E> {
@@ -106,6 +110,10 @@ impl<E: fmt::Display> fmt::Display for LogError<E> {
                 "resume target is not a fresh backend: a fresh backend must have a zero append \
                  count and no registered algorithms, but this one reports an append count of \
                  {count}"
+            ),
+            Self::DuplicateNamespace(ns) => write!(
+                f,
+                "two batches under namespace {ns:02x?}, so nothing was written"
             ),
             Self::StaleStaged => write!(
                 f,

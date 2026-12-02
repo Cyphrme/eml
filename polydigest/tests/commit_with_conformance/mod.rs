@@ -232,6 +232,37 @@ pub async fn a_stale_staged_refuses_the_trees_too<S: Storage>(s: S) {
     assert_eq!(log.count(), 2);
 }
 
+/// Two batches under one namespace are refused before any write: the typed
+/// `DuplicateNamespace`, the log unmoved, every record of both trees and the
+/// other namespace untouched.
+pub async fn two_batches_in_one_namespace_are_refused<S: Storage>(s: S) {
+    let mut log = new_log(s).await;
+    let first = batch_for(&mut log, b"a", &entries(20, 1)).await;
+    let second = batch_for(&mut log, b"a", &entries(20, 2)).await;
+    let other = batch_for(&mut log, b"b", &entries(20, 3)).await;
+    let (before_a, before_b) = (
+        records(&mut log, b"a", &first).await,
+        records(&mut log, b"b", &other).await,
+    );
+    let before_second = records(&mut log, b"a", &second).await;
+    let mut staged = log.stage();
+    staged.append_leaf(b"x").expect("append");
+    let r = log
+        .commit_with(
+            staged,
+            &[(b"a", first), (b"b", other.clone()), (b"a", second.clone())],
+        )
+        .await;
+    assert!(
+        matches!(&r, Err(LogError::DuplicateNamespace(ns)) if ns == b"a"),
+        "{r:?}"
+    );
+    assert_eq!(log.count(), 0, "the log advanced");
+    assert_eq!(records(&mut log, b"b", &other).await, before_b);
+    assert_eq!(records(&mut log, b"a", &second).await, before_second);
+    assert_eq!(before_a, before_second);
+}
+
 /// Metamorphic: `commit_with` of no batches is `commit`: the same count and
 /// the same root as a twin log committed the plain way.
 pub async fn commit_with_no_batches_is_commit<S: Storage>(s: S, twin: S) {
@@ -259,6 +290,7 @@ macro_rules! commit_with_tests {
         commit_with_tests!(@one $fresh, log_append_and_tree_batches_land_together);
         commit_with_tests!(@one $fresh, a_stale_batch_refuses_the_whole_write);
         commit_with_tests!(@one $fresh, a_stale_staged_refuses_the_trees_too);
+        commit_with_tests!(@one $fresh, two_batches_in_one_namespace_are_refused);
         #[test]
         fn commit_with_no_batches_is_commit() {
             let ((s, _g), (twin, _h)) = ($fresh, $fresh);

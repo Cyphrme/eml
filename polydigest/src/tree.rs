@@ -797,9 +797,9 @@ impl<S: Storage> NaryMerkleLog<S> {
     /// [`LogError::StaleStaged`] as for [`Self::commit`]; a storage error if
     /// `apply` fails, which includes any batch whose root record is no
     /// longer the one it was computed from. Either way nothing is written.
-    /// Each namespace should appear once: two batches under one namespace
-    /// were computed from the same root record, so both guards pass and the
-    /// second overwrites the first.
+    /// [`LogError::DuplicateNamespace`] if two batches share a namespace
+    /// (both would pass their guards and the second would overwrite the
+    /// first), checked before any write.
     pub async fn commit_with(
         &mut self,
         staged: Staged<S>,
@@ -807,6 +807,11 @@ impl<S: Storage> NaryMerkleLog<S> {
     ) -> Result<(), S::Error> {
         if staged.base != self.generation() {
             return Err(LogError::StaleStaged);
+        }
+        for (i, (ns, _)) in keyed.iter().enumerate() {
+            if keyed.iter().take(i).any(|(earlier, _)| earlier == ns) {
+                return Err(LogError::DuplicateNamespace(ns.to_vec()));
+            }
         }
         let guarded: Vec<Guarded<'_>> = keyed.iter().map(|(ns, b)| Guarded::new(ns, b)).collect();
         let after: Vec<WriteOp<'_>> = guarded.iter().flat_map(Guarded::ops).collect();
