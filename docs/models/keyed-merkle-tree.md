@@ -478,8 +478,11 @@ The backends:
 The tree crate does not depend on the storage trait. It defines a read
 seam of its own with the one read it needs and returns batches as data,
 the way the log engine reads through `cml::NodeReader` and leaves writes
-to its caller. `polydigest` adapts `Storage` to that seam and turns a
-batch into `WriteOp`s.
+to its caller. `polydigest` adapts `Storage` to that seam: `Namespaced` keeps each
+tree's records under a prefix-free namespace and turns a batch into one
+`apply` of `WriteOp`s led by an `ExpectKeyed` on the root record. It
+holds the store exclusively and is both reader and sink, so the tree's
+family registration takes that one handle.
 
 #### The cache
 
@@ -710,6 +713,14 @@ a keyed tree; this is recorded so the choice is visible.
   `rebalanced_skeleton` and `rebalanced_bag` were removed with their
   tests and examples.
 - `cmt` was deleted.
+- `Tree::opening(store, key, alg)` returns the digest lists along a
+  member's path, bucket first and root node last, so a verifier recomputes
+  the root with `nary_mr` from the member's leaf digest. It is a read; there
+  is still no proof type and no absence opening, and an absent key is
+  `KeyAbsent`.
+- `add_family` and `remove_family` take one handle that reads and writes,
+  not a reader and a sink, because a `Storage` namespace is one exclusive
+  borrow and cannot be both at once.
 
 ### References
 
