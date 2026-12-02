@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-02
+
+### Changed
+
+- **Breaking:** the arity argument of the structural API is the new
+  `Arity` newtype (`merkle-spine` 0.2, `canonical-ml` 0.2), and
+  `fold_frontier` returns `Option`. `polydigest::Storage` gains keyed-record
+  methods (`polydigest` 0.3, `polydigest-storage-fjall` 0.4), so an
+  external `Storage` implementation must add them.
+
 ### Removed
 
 - **Breaking:** the positional mutable tree and everything built only on

@@ -15,10 +15,10 @@ categories.workspace = true
 name = "ckt"
 
 [dependencies]
-spine = { version = "0.1", path = "../spine", package = "merkle-spine" }
+spine = { version = "0.2", path = "../spine", package = "merkle-spine" }
 
 [dev-dependencies]
 sha2     = "0.10"
 proptest = "1"
 smol     = "2"
-spine    = { version = "0.1", path = "../spine", package = "merkle-spine" }
+spine    = { version = "0.2", path = "../spine", package = "merkle-spine" }
