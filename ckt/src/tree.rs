@@ -285,6 +285,23 @@ impl Tree {
         Ok(self.lookup(store, key).await?.0)
     }
 
+    /// The digest lists along `key`'s path in family `alg`, bucket first and
+    /// the root node last: each list is one node's children as `nary_mr`
+    /// folds them, so a verifier holding the root recomputes it level by
+    /// level from the member's leaf digest.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Store`] or [`Error::Corrupt`].
+    pub async fn opening<R: KeyedReader>(
+        &mut self,
+        _store: &R,
+        key: &[u8],
+        _alg: u64,
+    ) -> Out<Vec<Vec<Vec<u8>>>, R> {
+        Err(corrupt(key.to_vec(), "opening is not implemented"))
+    }
+
     /// The prefix of every stored node, in a fixed order: a depth-first walk
     /// that does not use the cache.
     ///
