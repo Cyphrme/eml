@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [canonical-kt 0.4.0, polydigest 0.5.0, polydigest-storage-fjall 0.6.0, eml 0.15.0] - 2026-12-02
+
+`canonical-kt` takes a pre-1.0 minor bump for a new public type, and
+`polydigest`, which exposes its traits, `polydigest-storage-fjall` and `eml`
+track it.
+
+### Added
+
+- `canonical-kt`: `Batch::overlay`, a `KeyedReader` over a store as a staged
+  batch would leave it (the batch's put, else its delete, else the store),
+  so a tree can be opened and read before the batch is written. It shares
+  its lookup with the tree's own reads of a batch.
+
 ## [canonical-kt 0.3.0, polydigest 0.4.0, polydigest-storage-fjall 0.5.0, eml 0.14.0] - 2026-12-02
 
 The `polydigest` and `eml` error enum gains a variant, and

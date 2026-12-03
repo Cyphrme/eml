@@ -1,6 +1,6 @@
 [package]
 name          = "polydigest"
-version       = "0.4.0"
+version       = "0.5.0"
 description   = "Polydigest combinator — lifts the Merkle Spine across N algorithms over one shared substrate: the activation timeline, null-run-extents, the binding root, coupling, and the bound snapshot."
 edition       = "2024"
 rust-version  = "1.85"
@@ -19,7 +19,7 @@ categories.workspace = true
 spine = { version = "0.2", path = "../spine", package = "merkle-spine" }
 cml = { version = "0.2", path = "../cml", package = "canonical-ml" }
 # The keyed tree whose store seam `Namespaced` adapts a `Storage` to.
-ckt = { version = "0.3", path = "../ckt", package = "canonical-kt" }
+ckt = { version = "0.4", path = "../ckt", package = "canonical-kt" }
 
 [dev-dependencies]
 sha2 = "0.10"
