@@ -27,7 +27,7 @@ mod error;
 mod fold;
 mod tree;
 
-pub use batch::{Batch, BatchSink, KeyedReader};
+pub use batch::{Batch, BatchSink, KeyedReader, Overlay};
 pub use codec::{ROOT_KEY, digest_key, digest_prefix, shape_key};
 pub use error::Error;
 pub use fold::fold;
