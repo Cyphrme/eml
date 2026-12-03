@@ -87,6 +87,17 @@ impl Batch {
         self.root.digests.get(i).cloned()
     }
 
+    /// A reader over `below` as it would stand once this batch is applied:
+    /// the batch's put, else its delete, else the record in `below`.
+    ///
+    /// This is the lookup [`Tree`](crate::Tree) itself makes of a batch
+    /// while it builds one, so a tree opened over an overlay reads what a
+    /// tree opened over the written store will.
+    #[must_use]
+    pub fn overlay<'a, R: KeyedReader + Sync>(&'a self, below: &'a R) -> Overlay<'a, R> {
+        Overlay { batch: self, below }
+    }
+
     pub(crate) fn seen(&self, key: &[u8]) -> Seen<'_> {
         match self.at.get(key) {
             Some(&Slot::Put(i)) => self
@@ -202,4 +213,29 @@ pub trait KeyedReader {
         &self,
         key: &[u8],
     ) -> impl Future<Output = Result<Option<Vec<u8>>, Self::Error>> + Send;
+}
+
+/// A store as a [`Batch`] would leave it: see [`Batch::overlay`].
+#[derive(Debug)]
+pub struct Overlay<'a, R> {
+    batch: &'a Batch,
+    below: &'a R,
+}
+
+impl<R: KeyedReader + Sync> KeyedReader for Overlay<'_, R> {
+    type Error = R::Error;
+
+    fn get_keyed(
+        &self,
+        key: &[u8],
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, Self::Error>> + Send {
+        let (batch, below) = (self.batch, self.below);
+        async move {
+            match batch.seen(key) {
+                Seen::Put(v) => Ok(Some(v.to_vec())),
+                Seen::Deleted => Ok(None),
+                Seen::Untouched => below.get_keyed(key).await,
+            }
+        }
+    }
 }
